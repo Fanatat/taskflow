@@ -29,7 +29,7 @@ export function createApp(options: AppOptions) {
     if (error instanceof ApiError) {
       return c.json({ error: { code: error.code, message: error.message, details: error.details } }, error.status)
     }
-    const source = error.cause instanceof Error ? error.cause : error
+    const source = 'cause' in error && error.cause instanceof Error ? error.cause : error
     const code = 'code' in source && typeof source.code === 'string' ? source.code : source.name
     console.error('TaskFlow API', c.req.method, c.req.path, code)
     if (code === '23503') {
