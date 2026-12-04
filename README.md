@@ -44,9 +44,9 @@ Vitest проверяет API на изолированной PostgreSQL чер�
 
 ## Публикация
 
-1. Создайте проект Vercel из GitHub-репозитория. Выберите apps/api в поле Root Directory, включите доступ к файлам монорепозитория за его пределами и выберите Hono как Framework Preset. Оставьте автоматические Install и Build. [Настройка монорепозиториев Vercel](https://vercel.com/docs/monorepos)
-2. Подключите к проекту Neon PostgreSQL на бесплатном плане. Сохраните строку подключения в DATABASE_URL в окружении Production. Приложение также читает POSTGRES_URL. [Интеграция Neon](https://vercel.com/marketplace/neon)
-3. Задайте JWT_SECRET в Production. Для генерации случайного значения используйте openssl rand -hex 32. В CORS_ORIGINS укажите https://fanatat.github.io для этого репозитория. В origin входят схема и домен. Убедитесь, что у Production-домена открыт доступ к API. После деплоя GET /api/health должен вернуть {"status":"ok","database":"ok"}.
+1. Импортируйте Fanatat/taskflow в Vercel. Оставьте Root Directory корнем репозитория и выберите Framework Preset Other. Репозиторий уже задаёт команду сборки npm run build:vercel в vercel.json. [Настройка сборки Vercel](https://vercel.com/docs/builds/configure-a-build)
+2. Подключите к проекту Neon PostgreSQL на бесплатном плане. Интеграция задаст DATABASE_URL или POSTGRES_URL. Для отдельной базы Neon добавьте DATABASE_URL со строкой подключения в Environment Variables → Production. [Интеграция Neon](https://vercel.com/marketplace/neon)
+3. В Production добавьте JWT_SECRET со свежим случайным значением (openssl rand -hex 32) и CORS_ORIGINS со значением https://fanatat.github.io. Выполните Redeploy. На публичном Production-домене GET /api/health должен вернуть {"status":"ok","database":"ok"}.
 4. На GitHub в Settings → Pages выберите GitHub Actions. В Settings → Secrets and variables → Actions → Variables добавьте VITE_API_BASE_URL со значением https://<проект>.vercel.app. Запустите Test and deploy GitHub Pages. Workflow запускает тесты, собирает интерфейс и публикует только apps/web/dist. [Настройка GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 Адреса интерфейса используют HashRouter. Можно открывать и обновлять ссылки вида /taskflow/#/board напрямую. Браузер передаёт JWT в Authorization: Bearer. «Запомнить меня» сохраняет сессию на 30 дней. Сессия на 12 часов хранится в текущей вкладке. Выход отзывает её в базе.
