@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import { serve } from '@hono/node-server'
@@ -7,7 +8,12 @@ import { initialize } from './migrate'
 import * as schema from './schema'
 
 const url = process.env.DATABASE_URL
-const embedded = url ? undefined : new PGlite(process.env.PGLITE_DIR ?? '../../.data/taskflow')
+const dataDir = process.env.PGLITE_DIR ?? '../../.data/taskflow'
+const diskPath = dataDir.replace(/^file:\/\//, '')
+if (!url && diskPath && !diskPath.includes('://')) {
+  await mkdir(diskPath, { recursive: true })
+}
+const embedded = url ? undefined : new PGlite(dataDir)
 const db: Db = url ? connectPostgres(url) : drizzle(embedded!, { schema })
 await initialize(db)
 const app = createApp({

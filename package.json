@@ -7,10 +7,11 @@
     "packages/*"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "concurrently --kill-others-on-fail -n api,web 'npm run dev -w @taskflow/api' 'npm run dev -w @taskflow/web'",
+    "start": "npm ci --include=dev && npm run dev",
+    "dev": "concurrently --kill-others-on-fail -n api,web \"npm run dev -w @taskflow/api\" \"npm run dev -w @taskflow/web\"",
     "build": "npm run typecheck -w @taskflow/api && npm run build -w @taskflow/web",
     "test": "npm run test -w @taskflow/api",
     "test:e2e": "playwright test",
