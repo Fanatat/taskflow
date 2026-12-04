@@ -1,0 +1,18 @@
+{
+  "name": "taskflow",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "concurrently --kill-others-on-fail -n api,web 'npm run dev -w @taskflow/api' 'npm run dev -w @taskflow/web'",
+    "build": "npm run typecheck -w @taskflow/api && npm run build -w @taskflow/web",
+    "test": "npm run test -w @taskflow/api",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.2",
+    "concurrently": "^9.2.1",
+    "typescript": "~5.9.3"
+  }
+}

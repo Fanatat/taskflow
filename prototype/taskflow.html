@@ -1,0 +1,2582 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TaskFlow — Командный канбан-трекер задач</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'] },
+          colors: {
+            brand: {
+              50: '#EEF2FF',
+              100: '#E0E7FF',
+              500: '#6366F1',
+              600: '#4F46E5',
+              700: '#4338CA',
+              950: '#1E1B4B'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; background: #F8FAFC; color: #0F172A; margin: 0; }
+    .login-grid-bg {
+      background-color: #131130;
+      background-image:
+        radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.25) 0%, transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(79, 70, 229, 0.2) 0%, transparent 45%),
+        linear-gradient(135deg, #1E1B4B 0%, #0F172A 100%);
+    }
+    .grid-overlay {
+      background-size: 44px 44px;
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+    }
+    .task-card {
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+    .task-card:hover {
+      box-shadow: 0 6px 18px -4px rgba(15, 23, 42, 0.08);
+      border-color: #CBD5E1;
+    }
+    .task-card.dragging {
+      opacity: 0.45;
+      transform: rotate(2deg) scale(1.02);
+      box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.18);
+    }
+    .column-drop-zone.drag-over {
+      background-color: #EEF2FF;
+      border: 2px dashed #818CF8;
+      border-radius: 12px;
+    }
+    .custom-scroll::-webkit-scrollbar { height: 6px; width: 6px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 999px; }
+    .custom-scroll::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade { animation: fadeIn 0.18s ease-out; }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-indigo-100 selection:text-indigo-900">
+  <div id="app" class="min-h-screen"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'taskflow_state_v1';
+
+      const COLUMNS = [
+        { id: 'col_todo', slug: 'todo', title: 'К выполнению', position: 0 },
+        { id: 'col_in_progress', slug: 'in_progress', title: 'В работе', position: 1 },
+        { id: 'col_review', slug: 'review', title: 'На проверке', position: 2 },
+        { id: 'col_done', slug: 'done', title: 'Готово', position: 3 }
+      ];
+
+      const TAG_OPTIONS = ['Дизайн', 'Разработка', 'Тестирование', 'Маркетинг'];
+
+      const AVATAR_COLORS = ['#4F46E5', '#EC4899', '#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EF4444'];
+
+      function createSeedState() {
+        const now = Date.now();
+        return {
+          currentUserId: null,
+          rememberMe: true,
+          users: [
+            {
+              id: 'u1',
+              name: 'Александр Волков',
+              email: 'admin@taskflow.ru',
+              password: 'Admin123!',
+              role: 'ADMIN',
+              isActive: true,
+              avatarColor: '#4F46E5',
+              createdAt: new Date(now - 86400000 * 45).toISOString()
+            },
+            {
+              id: 'u2',
+              name: 'Мария Козлова',
+              email: 'maria@taskflow.ru',
+              password: 'Member123!',
+              role: 'MEMBER',
+              isActive: true,
+              avatarColor: '#EC4899',
+              createdAt: new Date(now - 86400000 * 32).toISOString()
+            },
+            {
+              id: 'u3',
+              name: 'Алексей Смирнов',
+              email: 'alexey@taskflow.ru',
+              password: 'Member123!',
+              role: 'MEMBER',
+              isActive: true,
+              avatarColor: '#0EA5E9',
+              createdAt: new Date(now - 86400000 * 24).toISOString()
+            },
+            {
+              id: 'u4',
+              name: 'Дмитрий Орлов',
+              email: 'dmitry@taskflow.ru',
+              password: 'Member123!',
+              role: 'MEMBER',
+              isActive: true,
+              avatarColor: '#10B981',
+              createdAt: new Date(now - 86400000 * 14).toISOString()
+            }
+          ],
+          tasks: [
+            {
+              id: 't1',
+              title: 'Редизайн дашборда',
+              description: '- Обновить сетку KPI-карточек\n- Проверить контрастность текста на светлом фоне\n- Подготовить адаптив под планшеты',
+              tag: 'Дизайн',
+              columnId: 'col_todo',
+              position: 0,
+              assigneeId: 'u2',
+              dueDate: '2026-12-18',
+              isArchived: false,
+              archivedAt: null,
+              createdAt: new Date(now - 86400000 * 5).toISOString(),
+              comments: [
+                {
+                  id: 'c1',
+                  authorId: 'u1',
+                  body: 'Макеты в Figma согласованы, можно брать в работу.',
+                  createdAt: new Date(now - 3600000 * 6).toISOString()
+                }
+              ]
+            },
+            {
+              id: 't2',
+              title: 'Исправление багов авторизации',
+              description: '- Проверить истечение сессионной cookie\n- Добавить корректный статус 403 для отключённых аккаунтов',
+              tag: 'Разработка',
+              columnId: 'col_todo',
+              position: 1,
+              assigneeId: 'u3',
+              dueDate: '2026-12-08',
+              isArchived: false,
+              archivedAt: null,
+              createdAt: new Date(now - 86400000 * 4).toISOString(),
+              comments: [
+                {
+                  id: 'c2',
+                  authorId: 'u3',
+                  body: 'Воспроизвёл ошибку при истёкшем токене, готовлю фикс.',
+                  createdAt: new Date(now - 3600000 * 18).toISOString()
+                }
+              ]
+            },
+            {
+              id: 't3',
+              title: 'Запуск промо-страницы релиза',
+              description: '- Собрать финальные тексты и скриншоты\n- Проверить UTM-метки для аналитики',
+              tag: 'Маркетинг',
+              columnId: 'col_todo',
+              position: 2,
+              assigneeId: 'u4',
+              dueDate: '2026-12-01',
+              isArchived: false,
+              archivedAt: null,
+              createdAt: new Date(now - 86400000 * 7).toISOString(),
+              comments: [
+                {
+                  id: 'c3',
+                  authorId: 'u2',
+                  body: 'Баннеры уже готовы, осталось согласовать текст.',
+                  createdAt: new Date(now - 86400000 * 1).toISOString()
+                }
+              ]
+            },
+            {
+              id: 't4',
+              title: 'Настроить HTTP API для задач',
+              description: '- Реализовать endpoints для CRUD\n- Добавить валидацию запросов\n- Покрыть тестами',
+              tag: 'Разработка',
+              columnId: 'col_in_progress',
+              position: 0,
+              assigneeId: 'u3',
+              dueDate: '2026-12-12',
+              isArchived: false,
+              archivedAt: null,
+              createdAt: new Date(now - 86400000 * 3).toISOString(),
+              comments: [
+                {
+                  id: 'c4',
+                  authorId: 'u3',
+                  body: 'Нам нужно будет обновить документацию после этого?',
+                  createdAt: new Date(now - 60000 * 10).toISOString()
+                },
+                {
+                  id: 'c5',
+                  authorId: 'u2',
+                  body: 'Да, я займусь этим, как только API будет готов',
+                  createdAt: new Date(now - 3600000 * 2).toISOString()
+                }
+              ]
+            },
+            {
+              id: 't5',
+              title: 'Оптимизация drag-and-drop на доске',
+              description: '- Добавить плавный пересчёт позиций карточек\n- Проверить работу на узких экранах',
+              tag: 'Разработка',
+              columnId: 'col_in_progress',
+              position: 1,
+              assigneeId: 'u1',
+              dueDate: '2026-12-14',
+              isArchived: false,
+              archivedAt: null,
+              createdAt: new Date(now - 86400000 * 2).toISOString(),
+              comments: []
+            },
+            {
+              id: 't6',
+              title: 'Создание контент-плана',
+              description: '- Расписать публикации на декабрь\n- Проверить сценарии онбординга новых команд',
+              tag: 'Тестирование',
+              columnId: 'col_review',
+              position: 0,
+              assigneeId: 'u4',
+              dueDate: '2026-12-10',
+              isArchived: false,
+              archivedAt: null,
+              createdAt: new Date(now - 86400000 * 6).toISOString(),
+              comments: [
+                {
+                  id: 'c6',
+                  authorId: 'u1',
+                  body: 'Отлично структурировано, жду финальной вычитки.',
+                  createdAt: new Date(now - 3600000 * 5).toISOString()
+                }
+              ]
+            },
+            {
+              id: 't7',
+              title: 'Подготовка релиза v1.0',
+              description: '- Проверить миграции базы данных\n- Собрать список изменений для команды',
+              tag: 'Дизайн',
+              columnId: 'col_done',
+              position: 0,
+              assigneeId: 'u2',
+              dueDate: '2026-11-28',
+              isArchived: false,
+              archivedAt: null,
+              createdAt: new Date(now - 86400000 * 10).toISOString(),
+              comments: [
+                {
+                  id: 'c7',
+                  authorId: 'u1',
+                  body: 'Релиз успешно выкачен и проверен!',
+                  createdAt: new Date(now - 86400000 * 2).toISOString()
+                }
+              ]
+            },
+            {
+              id: 't8',
+              title: 'Аудит ролевой модели RBAC',
+              description: '- Проверить ограничения для роли Участник\n- Защитить последнего активного администратора',
+              tag: 'Маркетинг',
+              columnId: 'col_done',
+              position: 1,
+              assigneeId: 'u1',
+              dueDate: '2026-11-25',
+              isArchived: false,
+              archivedAt: null,
+              createdAt: new Date(now - 86400000 * 12).toISOString(),
+              comments: [
+                {
+                  id: 'c8',
+                  authorId: 'u3',
+                  body: 'Все интеграционные проверки пройдены.',
+                  createdAt: new Date(now - 86400000 * 3).toISOString()
+                }
+              ]
+            },
+            {
+              id: 't9',
+              title: 'Миграция старой базы тикетов',
+              description: 'Перенос исторических задач из старого трекера в TaskFlow завершён.',
+              tag: 'Разработка',
+              columnId: 'col_done',
+              position: 2,
+              assigneeId: 'u3',
+              dueDate: '2026-11-15',
+              isArchived: true,
+              archivedAt: new Date(now - 86400000 * 9).toISOString(),
+              createdAt: new Date(now - 86400000 * 20).toISOString(),
+              comments: [
+                {
+                  id: 'c9',
+                  authorId: 'u1',
+                  body: 'Отправляем в архив, данные проверены.',
+                  createdAt: new Date(now - 86400000 * 9).toISOString()
+                }
+              ]
+            }
+          ],
+          apiKeys: [
+            {
+              id: 'k1',
+              name: 'CI/CD Bot',
+              keyPrefix: 'tf_live_9a2f',
+              token: 'tf_live_9a2f8c4e1b7d3a50',
+              isActive: true,
+              lastUsedAt: new Date(now - 3600000 * 3).toISOString(),
+              createdAt: new Date(now - 86400000 * 20).toISOString(),
+              createdById: 'u1'
+            },
+            {
+              id: 'k2',
+              name: 'Telegram Уведомления',
+              keyPrefix: 'tf_live_4c8e',
+              token: 'tf_live_4c8e2d90a1f67b12',
+              isActive: true,
+              lastUsedAt: new Date(now - 86400000 * 1).toISOString(),
+              createdAt: new Date(now - 86400000 * 11).toISOString(),
+              createdById: 'u1'
+            }
+          ]
+        };
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.tasks)) {
+              return parsed;
+            }
+          }
+        } catch (e) {}
+        return createSeedState();
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {}
+      }
+
+      let state = loadState();
+
+      const ui = {
+        route: state.currentUserId ? 'board' : 'login',
+        mobileMenuOpen: false,
+        profileMenuOpen: false,
+        notifOpen: false,
+        filterPopoverOpen: false,
+        openColumnMenuId: null,
+        openRoleDropdownUserId: null,
+        searchQuery: '',
+        archiveSearch: '',
+        userSearch: '',
+        filters: {
+          assigneeId: '',
+          tag: '',
+          due: '' // '', 'overdue', 'week', 'nodate'
+        },
+        selectedTaskId: null,
+        taskModalEditMode: false,
+        draggedTaskId: null,
+        apiPlayground: {
+          method: 'GET',
+          path: '/api/tasks?archived=false',
+          token: 'tf_live_9a2f8c4e1b7d3a50',
+          body: JSON.stringify({
+            title: 'Новая задача из API',
+            description: '- Создана через HTTP REST API',
+            columnSlug: 'todo',
+            tag: 'Разработка'
+          }, null, 2),
+          response: null
+        }
+      };
+
+      // Helpers
+      function esc(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function uid(prefix) {
+        return prefix + '_' + Math.random().toString(36).slice(2, 10);
+      }
+
+      function getCurrentUser() {
+        return state.users.find(u => u.id === state.currentUserId) || null;
+      }
+
+      function getUserById(id) {
+        return state.users.find(u => u.id === id) || null;
+      }
+
+      function getColumnById(id) {
+        return COLUMNS.find(c => c.id === id) || COLUMNS[0];
+      }
+
+      function getInitials(name) {
+        const parts = String(name || '?').trim().split(/\s+/);
+        if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+        return parts[0].slice(0, 2).toUpperCase();
+      }
+
+      function getShortName(name) {
+        const parts = String(name || '').trim().split(/\s+/);
+        if (parts.length >= 2) return parts[0] + ' ' + parts[1][0] + '.';
+        return name;
+      }
+
+      function formatDateShort(isoDate) {
+        if (!isoDate) return '';
+        const parts = isoDate.slice(0, 10).split('-');
+        if (parts.length !== 3) return isoDate;
+        return parts[2] + '.' + parts[1] + '.' + parts[0];
+      }
+
+      function formatDateLongRu(isoDate) {
+        if (!isoDate) return 'Без срока';
+        const months = [
+          'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+          'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'
+        ];
+        const parts = isoDate.slice(0, 10).split('-');
+        if (parts.length !== 3) return isoDate;
+        const day = parseInt(parts[2], 10);
+        const month = months[parseInt(parts[1], 10) - 1] || '';
+        return day + ' ' + month + ' ' + parts[0];
+      }
+
+      function formatRelativeTime(iso) {
+        if (!iso) return 'никогда';
+        const diffMs = Date.now() - new Date(iso).getTime();
+        const mins = Math.floor(diffMs / 60000);
+        if (mins < 1) return 'только что';
+        if (mins < 60) return mins + ' мин. назад';
+        const hrs = Math.floor(mins / 60);
+        if (hrs < 24) return hrs + ' ч. назад';
+        const days = Math.floor(hrs / 24);
+        if (days < 7) return days + ' дн. назад';
+        return formatDateShort(iso);
+      }
+
+      function isOverdue(task) {
+        if (!task.dueDate || task.columnId === 'col_done') return false;
+        const today = new Date().toISOString().slice(0, 10);
+        return task.dueDate < today;
+      }
+
+      function isDueThisWeek(task) {
+        if (!task.dueDate) return false;
+        const now = new Date();
+        const today = now.toISOString().slice(0, 10);
+        const weekLater = new Date(now.getTime() + 7 * 86400000).toISOString().slice(0, 10);
+        return task.dueDate >= today && task.dueDate <= weekLater;
+      }
+
+      function tagStyle(tag) {
+        if (tag === 'Тестирование') return 'bg-amber-100 text-amber-800';
+        if (tag === 'Дизайн') return 'bg-indigo-50 text-indigo-700';
+        if (tag === 'Разработка') return 'bg-slate-100 text-slate-700';
+        if (tag === 'Маркетинг') return 'bg-sky-50 text-sky-700';
+        return 'bg-slate-100 text-slate-600';
+      }
+
+      function renderAvatar(user, sizeClass) {
+        const cls = sizeClass || 'w-7 h-7 text-xs';
+        if (!user) {
+          return '<div class="' + cls + ' rounded-full bg-slate-200 text-slate-500 flex items-center justify-center font-medium shrink-0">?</div>';
+        }
+        return '<div class="' + cls + ' rounded-full text-white flex items-center justify-center font-semibold shrink-0 shadow-xs" style="background:' + esc(user.avatarColor || '#4F46E5') + '" title="' + esc(user.name) + '">' + esc(getInitials(user.name)) + '</div>';
+      }
+
+      function renderLogoSvg(size) {
+        const s = size || 32;
+        return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" class="shrink-0">' +
+          '<rect width="36" height="36" rx="10" fill="#4F46E5"/>' +
+          '<rect x="7" y="8" width="9" height="19" rx="2.5" fill="white"/>' +
+          '<rect x="20" y="8" width="9" height="12" rx="2.5" fill="#C7D2FE"/>' +
+          '<rect x="20" y="23" width="9" height="4" rx="2" fill="#818CF8"/>' +
+          '</svg>';
+      }
+
+      function showToast(message, type) {
+        const root = document.getElementById('toast-root');
+        if (!root) return;
+        const id = uid('toast');
+        const colors = type === 'error'
+          ? 'bg-red-600 text-white'
+          : type === 'warning'
+            ? 'bg-amber-600 text-white'
+            : 'bg-slate-900 text-white';
+        const el = document.createElement('div');
+        el.id = id;
+        el.className = colors + ' px-4 py-3 rounded-xl shadow-lg text-sm font-medium flex items-center gap-2.5 animate-fade';
+        el.innerHTML = '<span>' + esc(message) + '</span>';
+        root.appendChild(el);
+        setTimeout(() => {
+          const target = document.getElementById(id);
+          if (target) target.remove();
+        }, 3400);
+      }
+
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => showToast('Скопировано в буфер обмена')).catch(() => fallbackCopy(text));
+        } else {
+          fallbackCopy(text);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Скопировано в буфер обмена');
+        } catch (e) {
+          showToast('Не удалось скопировать', 'error');
+        }
+        ta.remove();
+      }
+
+      function formatDescriptionHtml(text) {
+        if (!text || !text.trim()) {
+          return '<p class="text-slate-400 italic text-sm">Описание не добавлено</p>';
+        }
+        const lines = text.split('\n');
+        let html = '';
+        let inList = false;
+        lines.forEach(line => {
+          const trimmed = line.trim();
+          if (trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
+            if (!inList) {
+              html += '<ul class="list-disc pl-5 space-y-1 text-sm text-slate-700 my-1.5">';
+              inList = true;
+            }
+            html += '<li>' + esc(trimmed.slice(2)) + '</li>';
+          } else {
+            if (inList) {
+              html += '</ul>';
+              inList = false;
+            }
+            if (trimmed) {
+              html += '<p class="text-sm text-slate-700 leading-relaxed mb-1.5">' + esc(trimmed) + '</p>';
+            }
+          }
+        });
+        if (inList) html += '</ul>';
+        return html;
+      }
+
+      // Navigation & RBAC guard
+      function navigate(route) {
+        const user = getCurrentUser();
+        if (!user && route !== 'login') {
+          ui.route = 'login';
+          render();
+          return;
+        }
+        if (route === 'admin_users' && user && user.role !== 'ADMIN') {
+          showToast('Доступ запрещён (403): требуется роль Администратора', 'error');
+          ui.route = 'board';
+          render();
+          return;
+        }
+        ui.route = route;
+        ui.mobileMenuOpen = false;
+        ui.profileMenuOpen = false;
+        ui.notifOpen = false;
+        ui.filterPopoverOpen = false;
+        ui.openColumnMenuId = null;
+        ui.openRoleDropdownUserId = null;
+        render();
+      }
+
+      // Active tasks filtered
+      function getFilteredTasks() {
+        const q = ui.searchQuery.trim().toLowerCase();
+        return state.tasks.filter(t => {
+          if (t.isArchived) return false;
+          if (q) {
+            const inTitle = t.title.toLowerCase().includes(q);
+            const inDesc = (t.description || '').toLowerCase().includes(q);
+            if (!inTitle && !inDesc) return false;
+          }
+          if (ui.filters.assigneeId && t.assigneeId !== ui.filters.assigneeId) return false;
+          if (ui.filters.tag && t.tag !== ui.filters.tag) return false;
+          if (ui.filters.due === 'overdue' && !isOverdue(t)) return false;
+          if (ui.filters.due === 'week' && !isDueThisWeek(t)) return false;
+          if (ui.filters.due === 'nodate' && t.dueDate) return false;
+          return true;
+        });
+      }
+
+      function activeFilterCount() {
+        let c = 0;
+        if (ui.filters.assigneeId) c++;
+        if (ui.filters.tag) c++;
+        if (ui.filters.due) c++;
+        return c;
+      }
+
+      // ==========================================
+      // RENDER: LOGIN SCREEN (01_login.jpg)
+      // ==========================================
+      function renderLogin() {
+        return `
+          <div class="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-white">
+            <!-- Left half -->
+            <div class="flex flex-col justify-center px-6 sm:px-14 lg:px-20 py-12 bg-white">
+              <div class="w-full max-w-md mx-auto">
+                <div class="flex items-center gap-3 mb-10">
+                  ${renderLogoSvg(36)}
+                  <span class="text-2xl font-bold tracking-tight text-slate-900">TaskFlow</span>
+                </div>
+
+                <h1 class="text-3xl font-bold text-slate-900 tracking-tight mb-2">Вход в систему</h1>
+                <p class="text-sm text-slate-500 mb-8">Введите учётные данные команды для перехода на канбан-доску.</p>
+
+                <div id="login-error" class="hidden mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium"></div>
+
+                <form id="login-form" class="space-y-5">
+                  <div>
+                    <label for="login-email" class="block text-sm font-medium text-slate-700 mb-1.5">Email</label>
+                    <input id="login-email" type="email" required autocomplete="email" placeholder="name@company.com"
+                      value="admin@taskflow.ru"
+                      class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 text-sm transition" />
+                  </div>
+
+                  <div>
+                    <div class="flex items-center justify-between mb-1.5">
+                      <label for="login-password" class="block text-sm font-medium text-slate-700">Пароль</label>
+                      <button type="button" id="forgot-password-btn" class="text-xs font-medium text-slate-500 hover:text-brand-600 transition">Забыли пароль?</button>
+                    </div>
+                    <input id="login-password" type="password" required autocomplete="current-password" placeholder="••••••••"
+                      value="Admin123!"
+                      class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 text-sm transition" />
+                  </div>
+
+                  <div class="flex items-center justify-between">
+                    <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                      <input id="login-remember" type="checkbox" checked class="w-4 h-4 rounded border-slate-300 text-brand-600 focus:ring-brand-600" />
+                      <span class="text-sm text-slate-700">Запомнить меня</span>
+                    </label>
+                  </div>
+
+                  <button type="submit"
+                    class="w-full py-2.5 px-4 bg-brand-600 hover:bg-brand-700 text-white font-semibold rounded-lg shadow-sm transition text-sm">
+                    Войти
+                  </button>
+                </form>
+
+                <!-- Quick Demo Login -->
+                <div class="mt-8 pt-6 border-t border-slate-100">
+                  <p class="text-xs font-medium text-slate-500 uppercase tracking-wider mb-3">Быстрый вход для демонстрации</p>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button type="button" data-demo-login="admin@taskflow.ru" data-demo-pass="Admin123!"
+                      class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 hover:border-brand-500 hover:bg-brand-50/50 transition text-left">
+                      <div class="w-8 h-8 rounded-full bg-brand-600 text-white text-xs font-semibold flex items-center justify-center shrink-0">АВ</div>
+                      <div class="min-w-0">
+                        <div class="text-xs font-semibold text-slate-900 truncate">Администратор</div>
+                        <div class="text-[11px] text-slate-500 truncate">admin@taskflow.ru</div>
+                      </div>
+                    </button>
+                    <button type="button" data-demo-login="maria@taskflow.ru" data-demo-pass="Member123!"
+                      class="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/50 transition text-left">
+                      <div class="w-8 h-8 rounded-full bg-pink-500 text-white text-xs font-semibold flex items-center justify-center shrink-0">МК</div>
+                      <div class="min-w-0">
+                        <div class="text-xs font-semibold text-slate-900 truncate">Участник</div>
+                        <div class="text-[11px] text-slate-500 truncate">maria@taskflow.ru</div>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right half: dark indigo glassmorphism preview -->
+            <div class="hidden lg:flex relative login-grid-bg items-center justify-center p-12 overflow-hidden">
+              <div class="absolute inset-0 grid-overlay pointer-events-none"></div>
+              <div class="absolute w-96 h-96 rounded-full border border-indigo-400/15 -rotate-12 pointer-events-none"></div>
+              <div class="absolute w-[32rem] h-[22rem] rounded-full border border-indigo-300/10 rotate-12 pointer-events-none"></div>
+
+              <div class="relative z-10 w-full max-w-sm rounded-2xl bg-white/10 backdrop-blur-xl border border-white/15 p-6 shadow-2xl text-white">
+                <div class="flex items-center justify-between mb-4">
+                  <div class="flex items-center gap-2.5 text-indigo-200/80 text-xs font-medium">
+                    <span class="w-4 h-4 rounded border border-indigo-300/40 inline-block"></span>
+                    <span>Канбан-спринт</span>
+                  </div>
+                  <div class="w-8 h-8 rounded-full bg-pink-500 border-2 border-white/30 flex items-center justify-center text-xs font-bold">МК</div>
+                </div>
+
+                <div class="flex items-center gap-2.5 mb-4">
+                  <div class="w-5 h-5 rounded-md bg-indigo-500/40 border border-indigo-300/50 flex items-center justify-center">
+                    <i data-lucide="check" class="w-3.5 h-3.5 text-white"></i>
+                  </div>
+                  <h2 class="text-lg font-semibold tracking-tight">Обновление UI/UX</h2>
+                </div>
+
+                <div class="w-full h-2 rounded-full bg-white/15 overflow-hidden mb-5">
+                  <div class="h-full w-3/5 rounded-full bg-gradient-to-r from-indigo-400 to-violet-300"></div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <span class="px-3 py-1 rounded-full text-xs font-medium bg-white/15 text-indigo-100 border border-white/10">Администратор</span>
+                  <span class="px-3 py-1 rounded-full text-xs font-medium bg-white/10 text-slate-200 border border-white/10">Участник</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // ==========================================
+      // RENDER: SHELL (SIDEBAR + MAIN)
+      // ==========================================
+      function renderShell(contentHtml) {
+        const user = getCurrentUser();
+        const archivedCount = state.tasks.filter(t => t.isArchived).length;
+        const navItems = [
+          { id: 'board', label: 'Доска задач', icon: 'layout-grid', show: true },
+          { id: 'archive', label: 'Архив', icon: 'archive', badge: archivedCount > 0 ? archivedCount : null, show: true },
+          { id: 'admin_users', label: 'Пользователи', icon: 'users', show: user.role === 'ADMIN' },
+          { id: 'settings_api', label: 'API и настройки', icon: 'settings', show: true }
+        ].filter(i => i.show);
+
+        const sidebarInner = `
+          <div class="flex flex-col h-full">
+            <div class="h-16 px-5 flex items-center justify-between border-b border-slate-100">
+              <div class="flex items-center gap-2.5">
+                ${renderLogoSvg(30)}
+                <span class="text-lg font-bold tracking-tight text-slate-900">TaskFlow</span>
+              </div>
+              <button type="button" id="close-mobile-menu" class="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100">
+                <i data-lucide="x" class="w-5 h-5"></i>
+              </button>
+            </div>
+
+            <nav class="flex-1 px-3 py-4 space-y-1">
+              ${navItems.map(item => {
+                const active = ui.route === item.id;
+                return `
+                  <button type="button" data-nav="${item.id}"
+                    class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium transition ${
+                      active
+                        ? 'bg-brand-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }">
+                    <span class="flex items-center gap-3">
+                      <i data-lucide="${item.icon}" class="w-4 h-4 ${active ? 'text-white' : 'text-slate-500'}"></i>
+                      <span>${item.label}</span>
+                    </span>
+                    ${item.badge ? `<span class="text-xs px-2 py-0.5 rounded-full ${active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'}">${item.badge}</span>` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </nav>
+
+            <!-- User Profile Card -->
+            <div class="p-3 border-t border-slate-200 relative">
+              ${ui.profileMenuOpen ? `
+                <div class="absolute bottom-full left-3 right-3 mb-2 bg-white rounded-xl border border-slate-200 shadow-lg py-1.5 z-30 animate-fade">
+                  <div class="px-3.5 py-2 border-b border-slate-100">
+                    <div class="text-xs font-semibold text-slate-900 truncate">${esc(user.name)}</div>
+                    <div class="text-[11px] text-slate-500 truncate">${esc(user.email)}</div>
+                  </div>
+                  <button type="button" data-nav="settings_api" class="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2">
+                    <i data-lucide="key-round" class="w-3.5 h-3.5 text-slate-400"></i>
+                    <span>API и настройки</span>
+                  </button>
+                  <button type="button" id="logout-btn" class="w-full px-3.5 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50 flex items-center gap-2">
+                    <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                    <span>Выйти</span>
+                  </button>
+                </div>
+              ` : ''}
+              <button type="button" id="profile-menu-toggle"
+                class="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-100 transition text-left">
+                ${renderAvatar(user, 'w-9 h-9 text-xs')}
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm font-semibold text-slate-900 truncate">${esc(user.name)}</div>
+                  <div class="text-xs text-slate-500 truncate">${user.role === 'ADMIN' ? 'Администратор' : 'Участник'}</div>
+                </div>
+                <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 shrink-0"></i>
+              </button>
+            </div>
+          </div>
+        `;
+
+        return `
+          <div class="min-h-screen flex bg-[#F8FAFC]">
+            <!-- Desktop Sidebar -->
+            <aside class="hidden lg:block w-60 shrink-0 bg-white border-r border-slate-200 sticky top-0 h-screen">
+              ${sidebarInner}
+            </aside>
+
+            <!-- Mobile Drawer -->
+            ${ui.mobileMenuOpen ? `
+              <div class="fixed inset-0 z-40 lg:hidden flex">
+                <div id="mobile-backdrop" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"></div>
+                <aside class="relative z-10 w-64 max-w-[80vw] bg-white h-full shadow-xl">
+                  ${sidebarInner}
+                </aside>
+              </div>
+            ` : ''}
+
+            <!-- Main Content -->
+            <div class="flex-1 min-w-0 flex flex-col min-h-screen">
+              ${contentHtml}
+            </div>
+          </div>
+        `;
+      }
+
+      // ==========================================
+      // RENDER: KANBAN BOARD (02_kanban_board.jpg)
+      // ==========================================
+      function renderBoardView() {
+        const filteredTasks = getFilteredTasks();
+        const fCount = activeFilterCount();
+        const activeUsers = state.users.filter(u => u.isActive);
+
+        return `
+          <!-- Top Header -->
+          <header class="bg-white border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sticky top-0 z-20">
+            <div class="flex items-center gap-3 flex-1 min-w-0">
+              <button type="button" id="open-mobile-menu" class="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100">
+                <i data-lucide="menu" class="w-5 h-5"></i>
+              </button>
+              <div class="relative flex-1 max-w-md">
+                <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                <input id="board-search-input" type="text" placeholder="Поиск..." value="${esc(ui.searchQuery)}"
+                  class="w-full pl-10 pr-4 py-2 rounded-lg bg-slate-100/80 border border-transparent focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 text-sm text-slate-900 placeholder-slate-400 outline-none transition" />
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+              <!-- Filters Popover -->
+              <div class="relative">
+                <button type="button" id="toggle-filters-btn"
+                  class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-sm font-medium transition ${
+                    fCount > 0
+                      ? 'border-brand-500 bg-brand-50 text-brand-700'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }">
+                  <i data-lucide="list-filter" class="w-4 h-4"></i>
+                  <span class="hidden sm:inline">Фильтры</span>
+                  ${fCount > 0 ? `<span class="px-1.5 py-0.2 rounded-full bg-brand-600 text-white text-xs">${fCount}</span>` : ''}
+                  <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400"></i>
+                </button>
+
+                ${ui.filterPopoverOpen ? `
+                  <div class="absolute right-0 mt-2 w-72 bg-white rounded-xl border border-slate-200 shadow-xl p-4 z-30 animate-fade space-y-3.5">
+                    <div class="flex items-center justify-between">
+                      <span class="text-sm font-semibold text-slate-900">Фильтры задач</span>
+                      <button type="button" id="reset-filters-btn" class="text-xs font-medium text-brand-600 hover:text-brand-700">Сбросить</button>
+                    </div>
+                    <div>
+                      <label class="block text-xs font-medium text-slate-500 mb-1">Исполнитель</label>
+                      <select id="filter-assignee" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white focus:ring-2 focus:ring-brand-500 outline-none">
+                        <option value="">Все исполнители</option>
+                        ${activeUsers.map(u => `<option value="${u.id}" ${ui.filters.assigneeId === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-xs font-medium text-slate-500 mb-1">Тег</label>
+                      <select id="filter-tag" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white focus:ring-2 focus:ring-brand-500 outline-none">
+                        <option value="">Все теги</option>
+                        ${TAG_OPTIONS.map(t => `<option value="${t}" ${ui.filters.tag === t ? 'selected' : ''}>${t}</option>`).join('')}
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-xs font-medium text-slate-500 mb-1">Срок</label>
+                      <select id="filter-due" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm bg-white focus:ring-2 focus:ring-brand-500 outline-none">
+                        <option value="">Любой срок</option>
+                        <option value="overdue" ${ui.filters.due === 'overdue' ? 'selected' : ''}>Просроченные</option>
+                        <option value="week" ${ui.filters.due === 'week' ? 'selected' : ''}>На этой неделе</option>
+                        <option value="nodate" ${ui.filters.due === 'nodate' ? 'selected' : ''}>Без срока</option>
+                      </select>
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+
+              <!-- New Task Button -->
+              <button type="button" id="open-create-task-btn"
+                class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold shadow-sm transition">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Новая задача</span>
+              </button>
+
+              <!-- Notifications -->
+              <div class="relative hidden sm:block">
+                <button type="button" id="toggle-notif-btn" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition relative" title="Уведомления">
+                  <i data-lucide="bell" class="w-5 h-5"></i>
+                  <span class="w-2 h-2 rounded-full bg-brand-600 absolute top-2 right-2"></span>
+                </button>
+                ${ui.notifOpen ? `
+                  <div class="absolute right-0 mt-2 w-80 bg-white rounded-xl border border-slate-200 shadow-xl p-3.5 z-30 animate-fade">
+                    <div class="text-xs font-semibold text-slate-900 mb-2.5">Последние события</div>
+                    <div class="space-y-2.5 text-xs">
+                      <div class="p-2 rounded-lg bg-slate-50">
+                        <span class="font-semibold text-slate-800">Алексей С.</span> оставил комментарий в «Настроить HTTP API для задач»
+                        <div class="text-slate-400 mt-0.5">10 мин. назад</div>
+                      </div>
+                      <div class="p-2 rounded-lg bg-slate-50">
+                        <span class="font-semibold text-slate-800">Мария К.</span> ответила в «Настроить HTTP API для задач»
+                        <div class="text-slate-400 mt-0.5">2 ч. назад</div>
+                      </div>
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+
+              <!-- Settings Shortcut -->
+              <button type="button" data-nav="settings_api" class="hidden sm:inline-flex p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition" title="API и настройки">
+                <i data-lucide="settings" class="w-5 h-5"></i>
+              </button>
+            </div>
+          </header>
+
+          <!-- Board Columns Area -->
+          <main class="flex-1 p-4 sm:p-6 overflow-x-auto custom-scroll">
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 min-w-[280px]">
+              ${COLUMNS.map(col => {
+                const colTasks = filteredTasks
+                  .filter(t => t.columnId === col.id)
+                  .sort((a, b) => a.position - b.position);
+                return `
+                  <section class="flex flex-col min-w-[260px]" data-column-id="${col.id}">
+                    <div class="flex items-center justify-between mb-3 px-1 relative">
+                      <div class="flex items-center gap-2">
+                        <h2 class="text-sm font-semibold text-slate-900">${esc(col.title)}</h2>
+                        <span class="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-600">${colTasks.length}</span>
+                      </div>
+                      <button type="button" data-col-menu="${col.id}" class="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition" title="Действия колонки">
+                        <i data-lucide="more-horizontal" class="w-4 h-4"></i>
+                      </button>
+                      ${ui.openColumnMenuId === col.id ? `
+                        <div class="absolute right-0 top-8 w-52 bg-white rounded-xl border border-slate-200 shadow-lg py-1.5 z-20 animate-fade">
+                          <button type="button" data-quick-add-col="${col.id}" class="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2">
+                            <i data-lucide="plus" class="w-3.5 h-3.5 text-brand-600"></i>
+                            <span>Добавить задачу сюда</span>
+                          </button>
+                        </div>
+                      ` : ''}
+                    </div>
+
+                    <div class="column-drop-zone flex-1 space-y-3 min-h-[260px] p-1 -m-1 transition" data-drop-col="${col.id}">
+                      ${colTasks.length === 0 ? `
+                        <div class="border border-dashed border-slate-300/80 rounded-xl p-6 text-center text-xs text-slate-400">
+                          Перетащите задачу сюда
+                        </div>
+                      ` : colTasks.map(task => renderTaskCard(task, col.slug === 'done')).join('')}
+                    </div>
+                  </section>
+                `;
+              }).join('')}
+            </div>
+          </main>
+        `;
+      }
+
+      function renderTaskCard(task, isDone) {
+        const assignee = getUserById(task.assigneeId);
+        const overdue = isOverdue(task);
+        const commentCount = (task.comments || []).length;
+
+        return `
+          <article draggable="true" data-task-id="${task.id}"
+            class="task-card bg-white rounded-xl border border-slate-200/90 p-4 cursor-pointer select-none shadow-xs">
+            <div class="flex items-start gap-2 mb-2.5">
+              ${isDone ? `<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500 shrink-0 mt-0.5"></i>` : ''}
+              <h3 class="text-sm font-semibold text-slate-900 leading-snug">${esc(task.title)}</h3>
+            </div>
+
+            ${task.tag ? `
+              <div class="mb-3.5">
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${tagStyle(task.tag)}">
+                  ${esc(task.tag)}
+                </span>
+              </div>
+            ` : '<div class="mb-2"></div>'}
+
+            <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+              <div class="flex items-center gap-3 text-xs ${overdue ? 'text-red-600 font-medium' : 'text-slate-500'}">
+                ${task.dueDate ? `
+                  <span class="inline-flex items-center gap-1" title="${overdue ? 'Просрочено' : 'Срок выполнения'}">
+                    <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+                    <span>${formatDateShort(task.dueDate)}</span>
+                  </span>
+                ` : '<span class="text-slate-400">Без срока</span>'}
+                <span class="inline-flex items-center gap-1 text-slate-500">
+                  <i data-lucide="message-square" class="w-3.5 h-3.5"></i>
+                  <span>${commentCount}</span>
+                </span>
+              </div>
+              ${assignee ? renderAvatar(assignee, 'w-7 h-7 text-[11px]') : ''}
+            </div>
+          </article>
+        `;
+      }
+
+      // ==========================================
+      // RENDER: ARCHIVE VIEW
+      // ==========================================
+      function renderArchiveView() {
+        const user = getCurrentUser();
+        const q = ui.archiveSearch.trim().toLowerCase();
+        const archived = state.tasks.filter(t => {
+          if (!t.isArchived) return false;
+          if (!q) return true;
+          return t.title.toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q);
+        });
+
+        return `
+          <header class="bg-white border-b border-slate-200 px-4 sm:px-8 h-16 flex items-center justify-between gap-4 sticky top-0 z-20">
+            <div class="flex items-center gap-3">
+              <button type="button" id="open-mobile-menu" class="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100">
+                <i data-lucide="menu" class="w-5 h-5"></i>
+              </button>
+              <h1 class="text-xl font-bold text-slate-900">Архив задач</h1>
+            </div>
+            <div class="relative w-64 max-w-[55vw]">
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+              <input id="archive-search-input" type="text" placeholder="Поиск в архиве..." value="${esc(ui.archiveSearch)}"
+                class="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-200 text-sm focus:ring-2 focus:ring-brand-500 outline-none" />
+            </div>
+          </header>
+
+          <main class="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto">
+            ${archived.length === 0 ? `
+              <div class="bg-white rounded-xl border border-slate-200 p-12 text-center">
+                <div class="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                  <i data-lucide="archive" class="w-6 h-6"></i>
+                </div>
+                <h2 class="text-base font-semibold text-slate-900 mb-1">Архив пуст</h2>
+                <p class="text-sm text-slate-500">Архивированные задачи появятся здесь, и вы сможете восстановить их на доску.</p>
+              </div>
+            ` : `
+              <div class="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse">
+                    <thead>
+                      <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                        <th class="py-3.5 px-5">Задача</th>
+                        <th class="py-3.5 px-4">Колонка</th>
+                        <th class="py-3.5 px-4">Исполнитель</th>
+                        <th class="py-3.5 px-4">Архивирована</th>
+                        <th class="py-3.5 px-5 text-right">Действия</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 text-sm">
+                      ${archived.map(task => {
+                        const col = getColumnById(task.columnId);
+                        const assignee = getUserById(task.assigneeId);
+                        return `
+                          <tr class="hover:bg-slate-50/70 transition">
+                            <td class="py-3.5 px-5">
+                              <button type="button" data-open-task="${task.id}" class="font-semibold text-slate-900 hover:text-brand-600 text-left">
+                                ${esc(task.title)}
+                              </button>
+                              ${task.tag ? `<span class="ml-2 inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${tagStyle(task.tag)}">${esc(task.tag)}</span>` : ''}
+                            </td>
+                            <td class="py-3.5 px-4 text-slate-600">${esc(col.title)}</td>
+                            <td class="py-3.5 px-4">
+                              <div class="flex items-center gap-2">
+                                ${assignee ? renderAvatar(assignee, 'w-6 h-6 text-[10px]') + '<span class="text-slate-700">' + esc(getShortName(assignee.name)) + '</span>' : '<span class="text-slate-400">Не назначен</span>'}
+                              </div>
+                            </td>
+                            <td class="py-3.5 px-4 text-slate-500">${task.archivedAt ? formatDateShort(task.archivedAt) : '—'}</td>
+                            <td class="py-3.5 px-5 text-right whitespace-nowrap space-x-2">
+                              <button type="button" data-restore-task="${task.id}"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:border-brand-500 hover:text-brand-600 text-xs font-medium text-slate-700 transition">
+                                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                                <span>Восстановить</span>
+                              </button>
+                              ${user.role === 'ADMIN' ? `
+                                <button type="button" data-delete-task-confirm="${task.id}"
+                                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-xs font-medium text-red-600 transition">
+                                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                  <span>Удалить</span>
+                                </button>
+                              ` : ''}
+                            </td>
+                          </tr>
+                        `;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `}
+          </main>
+        `;
+      }
+
+      // ==========================================
+      // RENDER: ADMIN USERS PANEL (04_admin_users.jpg)
+      // ==========================================
+      function renderAdminUsersView() {
+        const q = ui.userSearch.trim().toLowerCase();
+        const filteredUsers = state.users.filter(u =>
+          !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)
+        );
+        const totalUsers = state.users.length;
+        const adminCount = state.users.filter(u => u.role === 'ADMIN').length;
+        const activeApiKeys = state.apiKeys.filter(k => k.isActive).length;
+
+        return `
+          <main class="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto">
+            <!-- Header -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+              <div class="flex items-center gap-3">
+                <button type="button" id="open-mobile-menu" class="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100">
+                  <i data-lucide="menu" class="w-5 h-5"></i>
+                </button>
+                <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">Управление пользователями</h1>
+              </div>
+
+              <div class="flex items-center gap-3">
+                <div class="relative flex-1 sm:w-56">
+                  <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                  <input id="users-search-input" type="text" placeholder="Поиск" value="${esc(ui.userSearch)}"
+                    class="w-full pl-9 pr-3 py-2 rounded-lg bg-white border border-slate-200 text-sm focus:ring-2 focus:ring-brand-500 outline-none" />
+                </div>
+                <button type="button" id="open-create-user-btn"
+                  class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold shadow-sm transition shrink-0">
+                  <i data-lucide="plus" class="w-4 h-4"></i>
+                  <span>Добавить пользователя</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 3 KPI Cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+              <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                <div class="text-xs font-medium text-slate-500 mb-1.5">Всего пользователей</div>
+                <div class="text-3xl font-bold text-slate-900">${totalUsers}</div>
+              </div>
+              <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                <div class="text-xs font-medium text-slate-500 mb-1.5">Администраторы</div>
+                <div class="text-3xl font-bold text-slate-900">${adminCount}</div>
+              </div>
+              <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+                <div class="text-xs font-medium text-slate-500 mb-1.5">Активные API ключи</div>
+                <div class="text-3xl font-bold text-slate-900">${activeApiKeys}</div>
+              </div>
+            </div>
+
+            <!-- Users Table -->
+            <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-visible">
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                      <th class="py-3.5 px-5">Пользователь</th>
+                      <th class="py-3.5 px-4">Роль</th>
+                      <th class="py-3.5 px-4">Статус</th>
+                      <th class="py-3.5 px-5 text-right"></th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100 text-sm">
+                    ${filteredUsers.map(u => {
+                      const isAdmin = u.role === 'ADMIN';
+                      const roleBadge = isAdmin
+                        ? 'bg-[#EDE9FE] text-[#6D28D9]'
+                        : 'bg-[#DBEAFE] text-[#1D4ED8]';
+                      return `
+                        <tr class="hover:bg-slate-50/70 transition">
+                          <td class="py-3.5 px-5">
+                            <div class="flex items-center gap-3">
+                              ${renderAvatar(u, 'w-9 h-9 text-xs')}
+                              <div>
+                                <div class="font-semibold text-slate-900">${esc(u.name)}</div>
+                                <div class="text-xs text-slate-500">${esc(u.email)}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td class="py-3.5 px-4 relative">
+                            <button type="button" data-toggle-role-dd="${u.id}"
+                              class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${roleBadge} hover:opacity-90 transition">
+                              <span>${isAdmin ? 'Администратор' : 'Участник'}</span>
+                              <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                            </button>
+                            ${ui.openRoleDropdownUserId === u.id ? `
+                              <div class="absolute left-4 top-12 w-40 bg-white rounded-xl border border-slate-200 shadow-lg py-1 z-30 animate-fade">
+                                <button type="button" data-set-role="${u.id}" data-role-val="ADMIN"
+                                  class="w-full px-3 py-2 text-left text-xs font-medium hover:bg-slate-50 flex items-center justify-between ${isAdmin ? 'text-brand-600 font-semibold' : 'text-slate-700'}">
+                                  <span>Администратор</span>
+                                  ${isAdmin ? '<i data-lucide="check" class="w-3.5 h-3.5"></i>' : ''}
+                                </button>
+                                <button type="button" data-set-role="${u.id}" data-role-val="MEMBER"
+                                  class="w-full px-3 py-2 text-left text-xs font-medium hover:bg-slate-50 flex items-center justify-between ${!isAdmin ? 'text-brand-600 font-semibold' : 'text-slate-700'}">
+                                  <span>Участник</span>
+                                  ${!isAdmin ? '<i data-lucide="check" class="w-3.5 h-3.5"></i>' : ''}
+                                </button>
+                              </div>
+                            ` : ''}
+                          </td>
+                          <td class="py-3.5 px-4">
+                            <button type="button" data-toggle-user-status="${u.id}" title="Нажмите, чтобы переключить статус"
+                              class="inline-flex items-center gap-2 text-xs font-medium text-slate-700 hover:text-slate-900">
+                              <span class="w-2 h-2 rounded-full ${u.isActive ? 'bg-[#22C55E]' : 'bg-[#94A3B8]'}"></span>
+                              <span>${u.isActive ? 'Активен' : 'Отключён'}</span>
+                            </button>
+                          </td>
+                          <td class="py-3.5 px-5 text-right whitespace-nowrap">
+                            <button type="button" data-edit-user="${u.id}" class="p-2 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition" title="Редактировать">
+                              <i data-lucide="pencil" class="w-4 h-4"></i>
+                            </button>
+                            <button type="button" data-delete-user-confirm="${u.id}" class="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition" title="Удалить">
+                              <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                          </td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </main>
+        `;
+      }
+
+      // ==========================================
+      // RENDER: API & SETTINGS VIEW
+      // ==========================================
+      function renderSettingsApiView() {
+        const user = getCurrentUser();
+        const isAdmin = user.role === 'ADMIN';
+        const pg = ui.apiPlayground;
+
+        const curlExample = `curl -X GET "https://taskflow.app/api/tasks?archived=false" \\\n  -H "Authorization: Bearer ${pg.token || 'tf_live_...'}"`;
+
+        return `
+          <header class="bg-white border-b border-slate-200 px-4 sm:px-8 h-16 flex items-center justify-between gap-4 sticky top-0 z-20">
+            <div class="flex items-center gap-3">
+              <button type="button" id="open-mobile-menu" class="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100">
+                <i data-lucide="menu" class="w-5 h-5"></i>
+              </button>
+              <h1 class="text-xl font-bold text-slate-900">API и настройки</h1>
+            </div>
+            <button type="button" id="reset-demo-data-btn"
+              class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-600 transition">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              <span>Сбросить демо-данные</span>
+            </button>
+          </header>
+
+          <main class="flex-1 p-4 sm:p-8 max-w-5xl w-full mx-auto space-y-6">
+            ${isAdmin ? `
+              <!-- API Keys Management -->
+              <section class="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+                  <div>
+                    <h2 class="text-base font-bold text-slate-900">API-ключи интеграций</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Используются для авторизации внешних скриптов и ботов через заголовок <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">Authorization: Bearer &lt;token&gt;</code>.</p>
+                  </div>
+                  <button type="button" id="open-create-apikey-btn"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-sm transition shrink-0">
+                    <i data-lucide="plus" class="w-4 h-4"></i>
+                    <span>Создать API-ключ</span>
+                  </button>
+                </div>
+
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                        <th class="py-2.5 pr-4">Название</th>
+                        <th class="py-2.5 px-4">Префикс</th>
+                        <th class="py-2.5 px-4">Статус</th>
+                        <th class="py-2.5 px-4">Последнее использование</th>
+                        <th class="py-2.5 pl-4 text-right"></th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${state.apiKeys.map(k => `
+                        <tr>
+                          <td class="py-3 pr-4 font-medium text-slate-900">${esc(k.name)}</td>
+                          <td class="py-3 px-4 font-mono text-xs text-slate-600">${esc(k.keyPrefix)}••••••••</td>
+                          <td class="py-3 px-4">
+                            <span class="inline-flex items-center gap-1.5 text-xs font-medium ${k.isActive ? 'text-emerald-700' : 'text-slate-400'}">
+                              <span class="w-2 h-2 rounded-full ${k.isActive ? 'bg-emerald-500' : 'bg-slate-300'}"></span>
+                              ${k.isActive ? 'Активен' : 'Отозван'}
+                            </span>
+                          </td>
+                          <td class="py-3 px-4 text-xs text-slate-500">${formatRelativeTime(k.lastUsedAt)}</td>
+                          <td class="py-3 pl-4 text-right">
+                            ${k.isActive ? `
+                              <button type="button" data-revoke-apikey="${k.id}" class="text-xs font-medium text-red-600 hover:text-red-700 px-2.5 py-1 rounded-lg hover:bg-red-50 transition">Отозвать</button>
+                            ` : '<span class="text-xs text-slate-400">—</span>'}
+                          </td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            ` : `
+              <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex items-center gap-3 text-sm text-slate-600">
+                <i data-lucide="shield-alert" class="w-5 h-5 text-brand-600 shrink-0"></i>
+                <span>Управление API-ключами доступно только пользователям с ролью <strong>Администратор</strong>. Ниже приведена справка по HTTP REST API.</span>
+              </section>
+            `}
+
+            <!-- Interactive HTTP API Playground -->
+            <section class="bg-white rounded-xl border border-slate-200 p-6 shadow-xs space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 class="text-base font-bold text-slate-900">Интерактивная песочница HTTP REST API</h2>
+                  <p class="text-xs text-slate-500 mt-0.5">Выполняйте реальные операции с задачами в текущем хранилище по Bearer-токену.</p>
+                </div>
+                <button type="button" id="copy-curl-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 self-start">
+                  <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                  <span>Копировать curl</span>
+                </button>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <select id="pg-method" class="px-3 py-2 rounded-lg border border-slate-200 text-sm font-semibold bg-white outline-none focus:ring-2 focus:ring-brand-500">
+                  <option value="GET" ${pg.method === 'GET' ? 'selected' : ''}>GET</option>
+                  <option value="POST" ${pg.method === 'POST' ? 'selected' : ''}>POST</option>
+                  <option value="PATCH" ${pg.method === 'PATCH' ? 'selected' : ''}>PATCH</option>
+                </select>
+                <input id="pg-path" type="text" value="${esc(pg.path)}"
+                  class="md:col-span-2 px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono outline-none focus:ring-2 focus:ring-brand-500" />
+                <button type="button" id="pg-run-btn"
+                  class="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold transition">
+                  Выполнить запрос
+                </button>
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-slate-500 mb-1">Authorization: Bearer</label>
+                <input id="pg-token" type="text" value="${esc(pg.token)}"
+                  class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono outline-none focus:ring-2 focus:ring-brand-500" />
+              </div>
+
+              ${pg.method !== 'GET' ? `
+                <div>
+                  <label class="block text-xs font-medium text-slate-500 mb-1">JSON Body</label>
+                  <textarea id="pg-body" rows="5" class="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono outline-none focus:ring-2 focus:ring-brand-500">${esc(pg.body)}</textarea>
+                </div>
+              ` : ''}
+
+              <div class="rounded-xl bg-slate-900 text-slate-100 p-4 font-mono text-xs overflow-x-auto">
+                <div class="text-slate-400 mb-1.5"># Пример curl</div>
+                <pre class="whitespace-pre-wrap">${esc(curlExample)}</pre>
+              </div>
+
+              ${pg.response ? `
+                <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold text-slate-700">Ответ сервера</span>
+                    <span class="px-2 py-0.5 rounded-full text-xs font-bold ${pg.response.status < 300 ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}">
+                      HTTP ${pg.response.status}
+                    </span>
+                  </div>
+                  <pre class="text-xs font-mono text-slate-800 overflow-x-auto max-h-64 custom-scroll">${esc(JSON.stringify(pg.response.data, null, 2))}</pre>
+                </div>
+              ` : ''}
+
+              <!-- Endpoints Cheat Sheet -->
+              <div class="pt-3 border-t border-slate-100">
+                <h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">Основные эндпоинты</h3>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono">
+                  <button type="button" data-pg-preset="GET|/api/tasks?archived=false" class="text-left p-2.5 rounded-lg border border-slate-200 hover:border-brand-400 hover:bg-brand-50/40 transition">
+                    <span class="font-bold text-emerald-600">GET</span> /api/tasks?archived=false
+                  </button>
+                  <button type="button" data-pg-preset="POST|/api/tasks" class="text-left p-2.5 rounded-lg border border-slate-200 hover:border-brand-400 hover:bg-brand-50/40 transition">
+                    <span class="font-bold text-indigo-600">POST</span> /api/tasks
+                  </button>
+                  <button type="button" data-pg-preset="GET|/api/columns" class="text-left p-2.5 rounded-lg border border-slate-200 hover:border-brand-400 hover:bg-brand-50/40 transition">
+                    <span class="font-bold text-emerald-600">GET</span> /api/columns
+                  </button>
+                  <button type="button" data-pg-preset="POST|/api/tasks/t4/archive" class="text-left p-2.5 rounded-lg border border-slate-200 hover:border-brand-400 hover:bg-brand-50/40 transition">
+                    <span class="font-bold text-indigo-600">POST</span> /api/tasks/:id/archive
+                  </button>
+                </div>
+              </div>
+            </section>
+          </main>
+        `;
+      }
+
+      // ==========================================
+      // MODALS: TASK DETAIL (03_task_modal.jpg)
+      // ==========================================
+      function openTaskModal(taskId, editMode) {
+        ui.selectedTaskId = taskId;
+        ui.taskModalEditMode = Boolean(editMode);
+        renderModals();
+      }
+
+      function closeModals() {
+        ui.selectedTaskId = null;
+        ui.taskModalEditMode = false;
+        const root = document.getElementById('modal-root');
+        if (root) root.innerHTML = '';
+      }
+
+      function renderTaskDetailModal(task) {
+        const user = getCurrentUser();
+        const col = getColumnById(task.columnId);
+        const assignee = getUserById(task.assigneeId);
+        const activeUsers = state.users.filter(u => u.isActive);
+        const isEdit = ui.taskModalEditMode;
+
+        return `
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-xs animate-fade" id="modal-backdrop">
+            <div class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col md:flex-row overflow-hidden border border-slate-200/80">
+              <!-- Left Column (65%) -->
+              <div class="flex-1 p-6 sm:p-7 overflow-y-auto custom-scroll flex flex-col">
+                <div class="flex items-start justify-between gap-3 mb-2">
+                  ${isEdit ? `
+                    <input id="edit-task-title" type="text" value="${esc(task.title)}"
+                      class="w-full text-xl font-bold text-slate-900 px-3 py-1.5 rounded-lg border border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none" />
+                  ` : `
+                    <h2 class="text-xl sm:text-2xl font-bold text-slate-900 leading-tight">${esc(task.title)}</h2>
+                  `}
+                  <button type="button" id="close-modal-mobile" class="md:hidden p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                  </button>
+                </div>
+
+                <!-- Column Status Pill -->
+                <div class="mb-6 flex items-center gap-2">
+                  <select id="task-badge-col-select"
+                    class="px-3 py-1 rounded-full bg-indigo-50 text-brand-700 text-xs font-semibold border-0 cursor-pointer focus:ring-2 focus:ring-brand-500 outline-none">
+                    ${COLUMNS.map(c => `<option value="${c.id}" ${c.id === task.columnId ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
+                  </select>
+                  ${task.isArchived ? '<span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-semibold">В архиве</span>' : ''}
+                </div>
+
+                <!-- Description -->
+                <div class="mb-7">
+                  <h3 class="text-sm font-semibold text-slate-900 mb-2">Описание</h3>
+                  ${isEdit ? `
+                    <textarea id="edit-task-desc" rows="5" placeholder="Опишите задачу (можно использовать списки через - )"
+                      class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-slate-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none">${esc(task.description || '')}</textarea>
+                  ` : `
+                    <div class="text-sm text-slate-700">${formatDescriptionHtml(task.description)}</div>
+                  `}
+                </div>
+
+                <!-- Comments -->
+                <div class="mt-auto">
+                  <h3 class="text-sm font-semibold text-slate-900 mb-3">Комментарии</h3>
+                  <div class="space-y-3.5 mb-4 max-h-56 overflow-y-auto custom-scroll pr-1">
+                    ${(task.comments || []).length === 0 ? `
+                      <p class="text-xs text-slate-400">Комментариев пока нет. Начните обсуждение ниже.</p>
+                    ` : task.comments.map(c => {
+                      const author = getUserById(c.authorId);
+                      const canDelete = user.role === 'ADMIN' || c.authorId === user.id;
+                      return `
+                        <div class="flex items-start gap-3 group">
+                          ${renderAvatar(author, 'w-8 h-8 text-xs')}
+                          <div class="flex-1 min-w-0">
+                            <div class="flex items-center justify-between gap-2">
+                              <div class="flex items-center gap-2 flex-wrap">
+                                <span class="text-xs font-semibold text-slate-900">${esc(author ? getShortName(author.name) : 'Пользователь')}</span>
+                                <span class="text-[11px] text-slate-400">${formatRelativeTime(c.createdAt)}</span>
+                              </div>
+                              ${canDelete ? `
+                                <button type="button" data-delete-comment="${c.id}" class="opacity-0 group-hover:opacity-100 p-1 rounded text-slate-400 hover:text-red-600 transition" title="Удалить комментарий">
+                                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                </button>
+                              ` : ''}
+                            </div>
+                            <p class="text-sm text-slate-700 mt-0.5 break-words">${esc(c.body)}</p>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+
+                  <form id="add-comment-form" class="flex items-center gap-2">
+                    <input id="new-comment-input" type="text" placeholder="Написать комментарий..." required
+                      class="flex-1 px-3.5 py-2 rounded-lg border border-slate-200 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 outline-none" />
+                    <button type="submit"
+                      class="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold transition shrink-0">
+                      Отправить
+                    </button>
+                  </form>
+                </div>
+              </div>
+
+              <!-- Right Sidebar Column (35%) -->
+              <div class="w-full md:w-64 shrink-0 bg-slate-50/60 border-t md:border-t-0 md:border-l border-slate-200 p-6 flex flex-col">
+                <div class="hidden md:flex justify-end mb-2">
+                  <button type="button" id="close-modal-desktop" class="p-1.5 -mr-1.5 -mt-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                  </button>
+                </div>
+
+                <div class="space-y-5">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1.5">Исполнитель</label>
+                    <div class="flex items-center gap-2">
+                      ${renderAvatar(assignee, 'w-7 h-7 text-[11px]')}
+                      <select id="task-assignee-select" class="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-brand-500">
+                        <option value="">Не назначен</option>
+                        ${activeUsers.map(u => `<option value="${u.id}" ${u.id === task.assigneeId ? 'selected' : ''}>${esc(getShortName(u.name))}</option>`).join('')}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1.5">Срок</label>
+                    <div class="text-xs text-slate-500 mb-1">${formatDateLongRu(task.dueDate)}</div>
+                    <input id="task-due-input" type="date" value="${esc(task.dueDate || '')}"
+                      class="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 outline-none focus:ring-2 focus:ring-brand-500" />
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1.5">Колонка</label>
+                    <select id="task-col-select" class="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-brand-500">
+                      ${COLUMNS.map(c => `<option value="${c.id}" ${c.id === task.columnId ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1.5">Тег</label>
+                    <select id="task-tag-select" class="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-brand-500">
+                      <option value="">Без тега</option>
+                      ${TAG_OPTIONS.map(t => `<option value="${t}" ${t === task.tag ? 'selected' : ''}>${t}</option>`).join('')}
+                    </select>
+                  </div>
+                </div>
+
+                <!-- Bottom Pinned Actions -->
+                <div class="mt-8 md:mt-auto pt-6 space-y-2.5">
+                  <button type="button" id="toggle-edit-task-btn"
+                    class="w-full py-2.5 px-4 rounded-lg bg-[#334155] hover:bg-[#1E293B] text-white text-sm font-semibold transition">
+                    ${isEdit ? 'Сохранить' : 'Редактировать'}
+                  </button>
+                  ${task.isArchived ? `
+                    <button type="button" id="modal-restore-task-btn"
+                      class="w-full py-2.5 px-4 rounded-lg bg-white border border-slate-300 hover:border-brand-500 hover:text-brand-600 text-slate-700 text-sm font-medium transition">
+                      Восстановить
+                    </button>
+                  ` : `
+                    <button type="button" id="modal-archive-task-btn"
+                      class="w-full py-2.5 px-4 rounded-lg bg-white border border-slate-300 hover:border-red-300 hover:bg-red-50 hover:text-red-700 text-slate-700 text-sm font-medium transition">
+                      Архивировать
+                    </button>
+                  `}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function showCreateTaskModal(defaultColId) {
+        const activeUsers = state.users.filter(u => u.isActive);
+        const colId = defaultColId || 'col_todo';
+        const root = document.getElementById('modal-root');
+        root.innerHTML = `
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-xs animate-fade" id="modal-backdrop">
+            <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 border border-slate-200">
+              <div class="flex items-center justify-between mb-5">
+                <h2 class="text-lg font-bold text-slate-900">Новая задача</h2>
+                <button type="button" id="close-simple-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+                  <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+              </div>
+              <form id="create-task-form" class="space-y-4">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Заголовок *</label>
+                  <input id="new-task-title" type="text" required maxlength="200" placeholder="Например: Добавить экспорт отчёта"
+                    class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-brand-500 outline-none" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Описание</label>
+                  <textarea id="new-task-desc" rows="3" placeholder="- Пункт 1&#10;- Пункт 2"
+                    class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:ring-2 focus:ring-brand-500 outline-none"></textarea>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Колонка</label>
+                    <select id="new-task-col" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white outline-none">
+                      ${COLUMNS.map(c => `<option value="${c.id}" ${c.id === colId ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Тег</label>
+                    <select id="new-task-tag" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white outline-none">
+                      <option value="">Без тега</option>
+                      ${TAG_OPTIONS.map(t => `<option value="${t}">${t}</option>`).join('')}
+                    </select>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Исполнитель</label>
+                    <select id="new-task-assignee" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white outline-none">
+                      <option value="">Не назначен</option>
+                      ${activeUsers.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Срок</label>
+                    <input id="new-task-due" type="date" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm outline-none" />
+                  </div>
+                </div>
+                <div class="flex justify-end gap-2.5 pt-2">
+                  <button type="button" id="cancel-simple-modal" class="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50">Отмена</button>
+                  <button type="submit" class="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold">Создать</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        `;
+        if (window.lucide) lucide.createIcons();
+        bindSimpleModalClose();
+        document.getElementById('create-task-form').addEventListener('submit', function (e) {
+          e.preventDefault();
+          const title = document.getElementById('new-task-title').value.trim();
+          if (!title) return;
+          const targetCol = document.getElementById('new-task-col').value;
+          const colTasks = state.tasks.filter(t => t.columnId === targetCol && !t.isArchived);
+          state.tasks.push({
+            id: uid('t'),
+            title: title,
+            description: document.getElementById('new-task-desc').value.trim(),
+            columnId: targetCol,
+            tag: document.getElementById('new-task-tag').value || null,
+            assigneeId: document.getElementById('new-task-assignee').value || null,
+            dueDate: document.getElementById('new-task-due').value || null,
+            position: colTasks.length,
+            isArchived: false,
+            archivedAt: null,
+            createdAt: new Date().toISOString(),
+            comments: []
+          });
+          saveState();
+          closeModals();
+          render();
+          showToast('Задача создана');
+        });
+      }
+
+      function showUserModal(existingUser) {
+        const root = document.getElementById('modal-root');
+        const isEdit = Boolean(existingUser);
+        root.innerHTML = `
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-xs animate-fade" id="modal-backdrop">
+            <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 border border-slate-200">
+              <div class="flex items-center justify-between mb-5">
+                <h2 class="text-lg font-bold text-slate-900">${isEdit ? 'Редактировать пользователя' : 'Добавить пользователя'}</h2>
+                <button type="button" id="close-simple-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+                  <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+              </div>
+              <form id="user-modal-form" class="space-y-4">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Имя *</label>
+                  <input id="um-name" type="text" required value="${esc(isEdit ? existingUser.name : '')}" placeholder="Иван Петров"
+                    class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-brand-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Email *</label>
+                  <input id="um-email" type="email" required value="${esc(isEdit ? existingUser.email : '')}" placeholder="ivan@taskflow.ru"
+                    class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-brand-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">${isEdit ? 'Новый пароль (оставьте пустым, чтобы не менять)' : 'Временный пароль *'}</label>
+                  <input id="um-password" type="password" ${isEdit ? '' : 'required'} minlength="6" placeholder="Минимум 6 символов"
+                    class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-brand-500" />
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Роль</label>
+                    <select id="um-role" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white outline-none">
+                      <option value="MEMBER" ${!isEdit || existingUser.role === 'MEMBER' ? 'selected' : ''}>Участник</option>
+                      <option value="ADMIN" ${isEdit && existingUser.role === 'ADMIN' ? 'selected' : ''}>Администратор</option>
+                    </select>
+                  </div>
+                  ${isEdit ? `
+                    <div>
+                      <label class="block text-xs font-semibold text-slate-700 mb-1">Статус</label>
+                      <select id="um-active" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white outline-none">
+                        <option value="true" ${existingUser.isActive ? 'selected' : ''}>Активен</option>
+                        <option value="false" ${!existingUser.isActive ? 'selected' : ''}>Отключён</option>
+                      </select>
+                    </div>
+                  ` : ''}
+                </div>
+                <div class="flex justify-end gap-2.5 pt-2">
+                  <button type="button" id="cancel-simple-modal" class="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50">Отмена</button>
+                  <button type="submit" class="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold">${isEdit ? 'Сохранить' : 'Создать'}</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        `;
+        if (window.lucide) lucide.createIcons();
+        bindSimpleModalClose();
+        document.getElementById('user-modal-form').addEventListener('submit', function (e) {
+          e.preventDefault();
+          const name = document.getElementById('um-name').value.trim();
+          const email = document.getElementById('um-email').value.trim().toLowerCase();
+          const password = document.getElementById('um-password').value;
+          const role = document.getElementById('um-role').value;
+
+          const duplicate = state.users.find(u => u.email.toLowerCase() === email && (!isEdit || u.id !== existingUser.id));
+          if (duplicate) {
+            showToast('Пользователь с таким email уже существует (409)', 'error');
+            return;
+          }
+
+          if (isEdit) {
+            const nextActive = document.getElementById('um-active').value === 'true';
+            if (existingUser.role === 'ADMIN' && existingUser.isActive && (role !== 'ADMIN' || !nextActive)) {
+              const activeAdmins = state.users.filter(u => u.role === 'ADMIN' && u.isActive);
+              if (activeAdmins.length <= 1) {
+                showToast('Нельзя понизить или отключить последнего активного администратора', 'error');
+                return;
+              }
+            }
+            existingUser.name = name;
+            existingUser.email = email;
+            existingUser.role = role;
+            existingUser.isActive = nextActive;
+            if (password) existingUser.password = password;
+            showToast('Данные пользователя обновлены');
+          } else {
+            state.users.push({
+              id: uid('u'),
+              name: name,
+              email: email,
+              password: password,
+              role: role,
+              isActive: true,
+              avatarColor: AVATAR_COLORS[state.users.length % AVATAR_COLORS.length],
+              createdAt: new Date().toISOString()
+            });
+            showToast('Пользователь добавлен');
+          }
+          saveState();
+          closeModals();
+          render();
+        });
+      }
+
+      function showCreateApiKeyModal() {
+        const root = document.getElementById('modal-root');
+        root.innerHTML = `
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-xs animate-fade" id="modal-backdrop">
+            <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 border border-slate-200">
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-bold text-slate-900">Создать API-ключ</h2>
+                <button type="button" id="close-simple-modal" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+                  <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+              </div>
+              <div id="apikey-modal-body">
+                <form id="create-apikey-form" class="space-y-4">
+                  <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Название интеграции *</label>
+                    <input id="new-apikey-name" type="text" required placeholder="Например: GitHub Actions"
+                      class="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-brand-500" />
+                  </div>
+                  <div class="flex justify-end gap-2.5">
+                    <button type="button" id="cancel-simple-modal" class="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50">Отмена</button>
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold">Сгенерировать</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        `;
+        if (window.lucide) lucide.createIcons();
+        bindSimpleModalClose();
+        document.getElementById('create-apikey-form').addEventListener('submit', function (e) {
+          e.preventDefault();
+          const name = document.getElementById('new-apikey-name').value.trim();
+          if (!name) return;
+          const rand = Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 10);
+          const fullToken = 'tf_live_' + rand;
+          state.apiKeys.unshift({
+            id: uid('k'),
+            name: name,
+            keyPrefix: fullToken.slice(0, 12),
+            token: fullToken,
+            isActive: true,
+            lastUsedAt: null,
+            createdAt: new Date().toISOString(),
+            createdById: state.currentUserId
+          });
+          ui.apiPlayground.token = fullToken;
+          saveState();
+          render();
+          const body = document.getElementById('apikey-modal-body');
+          body.innerHTML = `
+            <div class="space-y-4">
+              <div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                Скопируйте ключ сейчас — в целях безопасности он показывается только один раз.
+              </div>
+              <div class="flex items-center gap-2">
+                <input type="text" readonly value="${esc(fullToken)}" class="flex-1 px-3 py-2 rounded-lg bg-slate-100 border border-slate-200 font-mono text-xs text-slate-900" />
+                <button type="button" id="copy-generated-key" class="px-3.5 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold">Копировать</button>
+              </div>
+              <div class="flex justify-end">
+                <button type="button" id="done-apikey-modal" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold">Готово</button>
+              </div>
+            </div>
+          `;
+          document.getElementById('copy-generated-key').addEventListener('click', () => copyText(fullToken));
+          document.getElementById('done-apikey-modal').addEventListener('click', closeModals);
+        });
+      }
+
+      function showConfirmModal(title, message, confirmLabel, onConfirm) {
+        const root = document.getElementById('modal-root');
+        root.innerHTML = `
+          <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-xs animate-fade" id="modal-backdrop">
+            <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 border border-slate-200">
+              <h2 class="text-base font-bold text-slate-900 mb-2">${esc(title)}</h2>
+              <p class="text-sm text-slate-600 mb-5">${esc(message)}</p>
+              <div class="flex justify-end gap-2.5">
+                <button type="button" id="cancel-simple-modal" class="px-4 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50">Отмена</button>
+                <button type="button" id="confirm-action-btn" class="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold">${esc(confirmLabel)}</button>
+              </div>
+            </div>
+          </div>
+        `;
+        bindSimpleModalClose();
+        document.getElementById('confirm-action-btn').addEventListener('click', () => {
+          closeModals();
+          onConfirm();
+        });
+      }
+
+      function bindSimpleModalClose() {
+        const bg = document.getElementById('modal-backdrop');
+        if (bg) bg.addEventListener('click', e => { if (e.target === bg) closeModals(); });
+        const closeBtn = document.getElementById('close-simple-modal');
+        if (closeBtn) closeBtn.addEventListener('click', closeModals);
+        const cancelBtn = document.getElementById('cancel-simple-modal');
+        if (cancelBtn) cancelBtn.addEventListener('click', closeModals);
+      }
+
+      // ==========================================
+      // SIMULATED HTTP REST API EXECUTOR
+      // ==========================================
+      function executeApiRequest(method, path, token, bodyStr) {
+        const keyObj = state.apiKeys.find(k => k.isActive && k.token === token.trim());
+        if (!keyObj) {
+          return {
+            status: 401,
+            data: { error: { code: 'UNAUTHORIZED', message: 'Недействительный или отозванный Bearer API-ключ' } }
+          };
+        }
+        keyObj.lastUsedAt = new Date().toISOString();
+
+        const [cleanPath, queryStr] = path.split('?');
+        const params = new URLSearchParams(queryStr || '');
+
+        if (method === 'GET' && cleanPath === '/api/columns') {
+          saveState();
+          return { status: 200, data: { columns: COLUMNS } };
+        }
+
+        if (method === 'GET' && cleanPath === '/api/tasks') {
+          const archivedParam = params.get('archived') || 'false';
+          const colSlug = params.get('columnSlug');
+          const list = state.tasks.filter(t => {
+            if (archivedParam === 'false' && t.isArchived) return false;
+            if (archivedParam === 'true' && !t.isArchived) return false;
+            if (colSlug) {
+              const col = COLUMNS.find(c => c.slug === colSlug);
+              if (!col || t.columnId !== col.id) return false;
+            }
+            return true;
+          });
+          saveState();
+          return { status: 200, data: { count: list.length, tasks: list } };
+        }
+
+        if (method === 'POST' && cleanPath === '/api/tasks') {
+          let payload;
+          try { payload = JSON.parse(bodyStr || '{}'); } catch (e) {
+            return { status: 400, data: { error: { code: 'INVALID_JSON', message: 'Некорректный JSON' } } };
+          }
+          if (!payload.title || !String(payload.title).trim()) {
+            return { status: 400, data: { error: { code: 'VALIDATION_ERROR', message: 'Поле title обязательно' } } };
+          }
+          const col = COLUMNS.find(c => c.slug === payload.columnSlug || c.id === payload.columnId) || COLUMNS[0];
+          const created = {
+            id: uid('t'),
+            title: String(payload.title).trim(),
+            description: String(payload.description || ''),
+            tag: payload.tag || null,
+            columnId: col.id,
+            position: state.tasks.filter(t => t.columnId === col.id && !t.isArchived).length,
+            assigneeId: payload.assigneeId || null,
+            dueDate: payload.dueDate ? String(payload.dueDate).slice(0, 10) : null,
+            isArchived: false,
+            archivedAt: null,
+            createdAt: new Date().toISOString(),
+            comments: []
+          };
+          state.tasks.push(created);
+          saveState();
+          return { status: 201, data: { task: created } };
+        }
+
+        const archiveMatch = cleanPath.match(/^\/api\/tasks\/([^/]+)\/archive$/);
+        if (method === 'POST' && archiveMatch) {
+          const t = state.tasks.find(x => x.id === archiveMatch[1]);
+          if (!t) return { status: 404, data: { error: { code: 'NOT_FOUND', message: 'Задача не найдена' } } };
+          t.isArchived = true;
+          t.archivedAt = new Date().toISOString();
+          saveState();
+          return { status: 200, data: { task: t } };
+        }
+
+        const restoreMatch = cleanPath.match(/^\/api\/tasks\/([^/]+)\/restore$/);
+        if (method === 'POST' && restoreMatch) {
+          const t = state.tasks.find(x => x.id === restoreMatch[1]);
+          if (!t) return { status: 404, data: { error: { code: 'NOT_FOUND', message: 'Задача не найдена' } } };
+          t.isArchived = false;
+          t.archivedAt = null;
+          saveState();
+          return { status: 200, data: { task: t } };
+        }
+
+        return { status: 404, data: { error: { code: 'NOT_FOUND', message: 'Эндпоинт не найден: ' + method + ' ' + cleanPath } } };
+      }
+
+      // ==========================================
+      // RENDER MODALS & BIND MODAL EVENTS
+      // ==========================================
+      function renderModals() {
+        const root = document.getElementById('modal-root');
+        if (!ui.selectedTaskId) {
+          root.innerHTML = '';
+          return;
+        }
+        const task = state.tasks.find(t => t.id === ui.selectedTaskId);
+        if (!task) {
+          root.innerHTML = '';
+          return;
+        }
+        root.innerHTML = renderTaskDetailModal(task);
+        if (window.lucide) lucide.createIcons();
+
+        const bg = document.getElementById('modal-backdrop');
+        bg.addEventListener('click', e => { if (e.target === bg) closeModals(); });
+        const closeD = document.getElementById('close-modal-desktop');
+        if (closeD) closeD.addEventListener('click', closeModals);
+        const closeM = document.getElementById('close-modal-mobile');
+        if (closeM) closeM.addEventListener('click', closeModals);
+
+        // Column selectors (both badge and right sidebar)
+        function updateCol(newColId) {
+          task.columnId = newColId;
+          saveState();
+          render();
+          renderModals();
+          showToast('Колонка обновлена');
+        }
+        document.getElementById('task-badge-col-select').addEventListener('change', e => updateCol(e.target.value));
+        document.getElementById('task-col-select').addEventListener('change', e => updateCol(e.target.value));
+
+        document.getElementById('task-assignee-select').addEventListener('change', e => {
+          task.assigneeId = e.target.value || null;
+          saveState();
+          render();
+          renderModals();
+        });
+
+        document.getElementById('task-due-input').addEventListener('change', e => {
+          task.dueDate = e.target.value || null;
+          saveState();
+          render();
+          renderModals();
+        });
+
+        document.getElementById('task-tag-select').addEventListener('change', e => {
+          task.tag = e.target.value || null;
+          saveState();
+          render();
+          renderModals();
+        });
+
+        // Edit / Save button
+        document.getElementById('toggle-edit-task-btn').addEventListener('click', () => {
+          if (ui.taskModalEditMode) {
+            const newTitle = document.getElementById('edit-task-title').value.trim();
+            if (!newTitle) {
+              showToast('Заголовок не может быть пустым', 'error');
+              return;
+            }
+            task.title = newTitle;
+            task.description = document.getElementById('edit-task-desc').value;
+            ui.taskModalEditMode = false;
+            saveState();
+            render();
+            renderModals();
+            showToast('Изменения сохранены');
+          } else {
+            ui.taskModalEditMode = true;
+            renderModals();
+          }
+        });
+
+        // Archive / Restore
+        const archBtn = document.getElementById('modal-archive-task-btn');
+        if (archBtn) {
+          archBtn.addEventListener('click', () => {
+            task.isArchived = true;
+            task.archivedAt = new Date().toISOString();
+            saveState();
+            closeModals();
+            render();
+            showToast('Задача перемещена в архив');
+          });
+        }
+        const restBtn = document.getElementById('modal-restore-task-btn');
+        if (restBtn) {
+          restBtn.addEventListener('click', () => {
+            task.isArchived = false;
+            task.archivedAt = null;
+            saveState();
+            closeModals();
+            render();
+            showToast('Задача восстановлена на доску');
+          });
+        }
+
+        // Add comment
+        document.getElementById('add-comment-form').addEventListener('submit', e => {
+          e.preventDefault();
+          const input = document.getElementById('new-comment-input');
+          const body = input.value.trim();
+          if (!body) return;
+          task.comments = task.comments || [];
+          task.comments.push({
+            id: uid('c'),
+            authorId: state.currentUserId,
+            body: body,
+            createdAt: new Date().toISOString()
+          });
+          saveState();
+          render();
+          renderModals();
+        });
+
+        // Delete comment
+        root.querySelectorAll('[data-delete-comment]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const cid = btn.getAttribute('data-delete-comment');
+            task.comments = (task.comments || []).filter(c => c.id !== cid);
+            saveState();
+            render();
+            renderModals();
+            showToast('Комментарий удалён');
+          });
+        });
+      }
+
+      // ==========================================
+      // MAIN RENDER & EVENT BINDING
+      // ==========================================
+      function render() {
+        const app = document.getElementById('app');
+        const user = getCurrentUser();
+
+        if (!user || ui.route === 'login') {
+          app.innerHTML = renderLogin();
+          if (window.lucide) lucide.createIcons();
+          bindLoginEvents();
+          return;
+        }
+
+        let mainContent = '';
+        if (ui.route === 'board') mainContent = renderBoardView();
+        else if (ui.route === 'archive') mainContent = renderArchiveView();
+        else if (ui.route === 'admin_users') mainContent = renderAdminUsersView();
+        else if (ui.route === 'settings_api') mainContent = renderSettingsApiView();
+        else mainContent = renderBoardView();
+
+        app.innerHTML = renderShell(mainContent);
+        if (window.lucide) lucide.createIcons();
+        bindAppEvents();
+      }
+
+      function bindLoginEvents() {
+        const form = document.getElementById('login-form');
+        const errBox = document.getElementById('login-error');
+
+        function attemptLogin(email, pass) {
+          const found = state.users.find(u => u.email.toLowerCase() === email.trim().toLowerCase() && u.password === pass);
+          if (!found) {
+            errBox.textContent = 'Неверный email или пароль';
+            errBox.classList.remove('hidden');
+            return;
+          }
+          if (!found.isActive) {
+            errBox.textContent = 'Учётная запись отключена. Обратитесь к администратору';
+            errBox.classList.remove('hidden');
+            return;
+          }
+          state.currentUserId = found.id;
+          state.rememberMe = document.getElementById('login-remember').checked;
+          saveState();
+          ui.route = 'board';
+          render();
+          showToast('Добро пожаловать, ' + found.name + '!');
+        }
+
+        form.addEventListener('submit', e => {
+          e.preventDefault();
+          attemptLogin(
+            document.getElementById('login-email').value,
+            document.getElementById('login-password').value
+          );
+        });
+
+        document.getElementById('forgot-password-btn').addEventListener('click', () => {
+          showToast('Обратитесь к администратору для сброса пароля');
+        });
+
+        document.querySelectorAll('[data-demo-login]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const em = btn.getAttribute('data-demo-login');
+            const pw = btn.getAttribute('data-demo-pass');
+            document.getElementById('login-email').value = em;
+            document.getElementById('login-password').value = pw;
+            attemptLogin(em, pw);
+          });
+        });
+      }
+
+      function bindAppEvents() {
+        // Navigation
+        document.querySelectorAll('[data-nav]').forEach(btn => {
+          btn.addEventListener('click', () => navigate(btn.getAttribute('data-nav')));
+        });
+
+        // Mobile drawer
+        const openMob = document.getElementById('open-mobile-menu');
+        if (openMob) openMob.addEventListener('click', () => { ui.mobileMenuOpen = true; render(); });
+        const closeMob = document.getElementById('close-mobile-menu');
+        if (closeMob) closeMob.addEventListener('click', () => { ui.mobileMenuOpen = false; render(); });
+        const mobBg = document.getElementById('mobile-backdrop');
+        if (mobBg) mobBg.addEventListener('click', () => { ui.mobileMenuOpen = false; render(); });
+
+        // Profile menu & Logout
+        const profBtn = document.getElementById('profile-menu-toggle');
+        if (profBtn) profBtn.addEventListener('click', () => { ui.profileMenuOpen = !ui.profileMenuOpen; render(); });
+        const logoutBtn = document.getElementById('logout-btn');
+        if (logoutBtn) {
+          logoutBtn.addEventListener('click', () => {
+            state.currentUserId = null;
+            saveState();
+            ui.profileMenuOpen = false;
+            ui.route = 'login';
+            render();
+            showToast('Вы вышли из системы');
+          });
+        }
+
+        // BOARD EVENTS
+        const boardSearch = document.getElementById('board-search-input');
+        if (boardSearch) {
+          boardSearch.addEventListener('input', e => {
+            ui.searchQuery = e.target.value;
+            render();
+            const el = document.getElementById('board-search-input');
+            if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+          });
+        }
+
+        const filtersBtn = document.getElementById('toggle-filters-btn');
+        if (filtersBtn) {
+          filtersBtn.addEventListener('click', () => {
+            ui.filterPopoverOpen = !ui.filterPopoverOpen;
+            ui.notifOpen = false;
+            render();
+          });
+        }
+
+        const resetFiltersBtn = document.getElementById('reset-filters-btn');
+        if (resetFiltersBtn) {
+          resetFiltersBtn.addEventListener('click', () => {
+            ui.filters = { assigneeId: '', tag: '', due: '' };
+            ui.searchQuery = '';
+            render();
+          });
+        }
+
+        const fAss = document.getElementById('filter-assignee');
+        if (fAss) fAss.addEventListener('change', e => { ui.filters.assigneeId = e.target.value; render(); });
+        const fTag = document.getElementById('filter-tag');
+        if (fTag) fTag.addEventListener('change', e => { ui.filters.tag = e.target.value; render(); });
+        const fDue = document.getElementById('filter-due');
+        if (fDue) fDue.addEventListener('change', e => { ui.filters.due = e.target.value; render(); });
+
+        const notifBtn = document.getElementById('toggle-notif-btn');
+        if (notifBtn) {
+          notifBtn.addEventListener('click', () => {
+            ui.notifOpen = !ui.notifOpen;
+            ui.filterPopoverOpen = false;
+            render();
+          });
+        }
+
+        const newTaskBtn = document.getElementById('open-create-task-btn');
+        if (newTaskBtn) newTaskBtn.addEventListener('click', () => showCreateTaskModal('col_todo'));
+
+        document.querySelectorAll('[data-col-menu]').forEach(btn => {
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            const cid = btn.getAttribute('data-col-menu');
+            ui.openColumnMenuId = ui.openColumnMenuId === cid ? null : cid;
+            render();
+          });
+        });
+
+        document.querySelectorAll('[data-quick-add-col]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const cid = btn.getAttribute('data-quick-add-col');
+            ui.openColumnMenuId = null;
+            render();
+            showCreateTaskModal(cid);
+          });
+        });
+
+        // Task cards click + Drag & Drop
+        document.querySelectorAll('.task-card').forEach(card => {
+          const tid = card.getAttribute('data-task-id');
+          card.addEventListener('click', () => openTaskModal(tid, false));
+
+          card.addEventListener('dragstart', e => {
+            ui.draggedTaskId = tid;
+            card.classList.add('dragging');
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', tid);
+            }
+          });
+
+          card.addEventListener('dragend', () => {
+            ui.draggedTaskId = null;
+            card.classList.remove('dragging');
+            document.querySelectorAll('.column-drop-zone').forEach(z => z.classList.remove('drag-over'));
+          });
+        });
+
+        document.querySelectorAll('.column-drop-zone').forEach(zone => {
+          const targetColId = zone.getAttribute('data-drop-col');
+          zone.addEventListener('dragover', e => {
+            e.preventDefault();
+            zone.classList.add('drag-over');
+          });
+          zone.addEventListener('dragleave', () => {
+            zone.classList.remove('drag-over');
+          });
+          zone.addEventListener('drop', e => {
+            e.preventDefault();
+            zone.classList.remove('drag-over');
+            const tid = ui.draggedTaskId || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+            if (!tid) return;
+            const task = state.tasks.find(t => t.id === tid);
+            if (!task) return;
+
+            const oldColId = task.columnId;
+            task.columnId = targetColId;
+
+            // Recompute positions in target column
+            const targetTasks = state.tasks
+              .filter(t => !t.isArchived && t.columnId === targetColId && t.id !== task.id)
+              .sort((a, b) => a.position - b.position);
+            targetTasks.push(task);
+            targetTasks.forEach((t, idx) => { t.position = idx; });
+
+            if (oldColId !== targetColId) {
+              const oldTasks = state.tasks
+                .filter(t => !t.isArchived && t.columnId === oldColId)
+                .sort((a, b) => a.position - b.position);
+              oldTasks.forEach((t, idx) => { t.position = idx; });
+              showToast('Перемещено в «' + getColumnById(targetColId).title + '»');
+            }
+            saveState();
+            render();
+          });
+        });
+
+        // ARCHIVE EVENTS
+        const archSearch = document.getElementById('archive-search-input');
+        if (archSearch) {
+          archSearch.addEventListener('input', e => {
+            ui.archiveSearch = e.target.value;
+            render();
+            const el = document.getElementById('archive-search-input');
+            if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+          });
+        }
+
+        document.querySelectorAll('[data-open-task]').forEach(btn => {
+          btn.addEventListener('click', () => openTaskModal(btn.getAttribute('data-open-task'), false));
+        });
+
+        document.querySelectorAll('[data-restore-task]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const t = state.tasks.find(x => x.id === btn.getAttribute('data-restore-task'));
+            if (!t) return;
+            t.isArchived = false;
+            t.archivedAt = null;
+            saveState();
+            render();
+            showToast('Задача восстановлена на доску');
+          });
+        });
+
+        document.querySelectorAll('[data-delete-task-confirm]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const tid = btn.getAttribute('data-delete-task-confirm');
+            const t = state.tasks.find(x => x.id === tid);
+            if (!t) return;
+            showConfirmModal(
+              'Удалить задачу навсегда?',
+              'Задача «' + t.title + '» и все её комментарии будут удалены без возможности восстановления.',
+              'Удалить',
+              () => {
+                state.tasks = state.tasks.filter(x => x.id !== tid);
+                saveState();
+                render();
+                showToast('Задача удалена');
+              }
+            );
+          });
+        });
+
+        // ADMIN USERS EVENTS
+        const usersSearch = document.getElementById('users-search-input');
+        if (usersSearch) {
+          usersSearch.addEventListener('input', e => {
+            ui.userSearch = e.target.value;
+            render();
+            const el = document.getElementById('users-search-input');
+            if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+          });
+        }
+
+        const createUserBtn = document.getElementById('open-create-user-btn');
+        if (createUserBtn) createUserBtn.addEventListener('click', () => showUserModal(null));
+
+        document.querySelectorAll('[data-toggle-role-dd]').forEach(btn => {
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            const uidVal = btn.getAttribute('data-toggle-role-dd');
+            ui.openRoleDropdownUserId = ui.openRoleDropdownUserId === uidVal ? null : uidVal;
+            render();
+          });
+        });
+
+        document.querySelectorAll('[data-set-role]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const targetId = btn.getAttribute('data-set-role');
+            const newRole = btn.getAttribute('data-role-val');
+            const target = getUserById(targetId);
+            ui.openRoleDropdownUserId = null;
+            if (!target || target.role === newRole) { render(); return; }
+            if (target.role === 'ADMIN' && newRole !== 'ADMIN' && target.isActive) {
+              const activeAdmins = state.users.filter(u => u.role === 'ADMIN' && u.isActive);
+              if (activeAdmins.length <= 1) {
+                showToast('Нельзя понизить последнего активного администратора (400)', 'error');
+                render();
+                return;
+              }
+            }
+            target.role = newRole;
+            saveState();
+            render();
+            showToast('Роль пользователя обновлена');
+          });
+        });
+
+        document.querySelectorAll('[data-toggle-user-status]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const target = getUserById(btn.getAttribute('data-toggle-user-status'));
+            if (!target) return;
+            if (target.isActive && target.role === 'ADMIN') {
+              const activeAdmins = state.users.filter(u => u.role === 'ADMIN' && u.isActive);
+              if (activeAdmins.length <= 1) {
+                showToast('Нельзя отключить последнего активного администратора (400)', 'error');
+                return;
+              }
+            }
+            target.isActive = !target.isActive;
+            saveState();
+            render();
+            showToast(target.isActive ? 'Пользователь активирован' : 'Пользователь отключён');
+          });
+        });
+
+        document.querySelectorAll('[data-edit-user]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const u = getUserById(btn.getAttribute('data-edit-user'));
+            if (u) showUserModal(u);
+          });
+        });
+
+        document.querySelectorAll('[data-delete-user-confirm]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const targetId = btn.getAttribute('data-delete-user-confirm');
+            const target = getUserById(targetId);
+            if (!target) return;
+            if (target.id === state.currentUserId) {
+              showToast('Нельзя удалить собственную учётную запись (400)', 'error');
+              return;
+            }
+            if (target.role === 'ADMIN' && target.isActive) {
+              const activeAdmins = state.users.filter(u => u.role === 'ADMIN' && u.isActive);
+              if (activeAdmins.length <= 1) {
+                showToast('Нельзя удалить последнего активного администратора (400)', 'error');
+                return;
+              }
+            }
+            showConfirmModal(
+              'Удалить пользователя?',
+              'Учётная запись «' + target.name + '» будет удалена. Его задачи останутся на доске без исполнителя.',
+              'Удалить',
+              () => {
+                state.users = state.users.filter(u => u.id !== targetId);
+                state.tasks.forEach(t => { if (t.assigneeId === targetId) t.assigneeId = null; });
+                saveState();
+                render();
+                showToast('Пользователь удалён');
+              }
+            );
+          });
+        });
+
+        // SETTINGS & API EVENTS
+        const resetDemoBtn = document.getElementById('reset-demo-data-btn');
+        if (resetDemoBtn) {
+          resetDemoBtn.addEventListener('click', () => {
+            showConfirmModal(
+              'Сбросить демо-данные?',
+              'Все изменения будут сброшены к исходному состоянию TaskFlow.',
+              'Сбросить',
+              () => {
+                const keepUser = state.currentUserId;
+                state = createSeedState();
+                state.currentUserId = keepUser && state.users.some(u => u.id === keepUser) ? keepUser : 'u1';
+                saveState();
+                render();
+                showToast('Демо-данные восстановлены');
+              }
+            );
+          });
+        }
+
+        const createKeyBtn = document.getElementById('open-create-apikey-btn');
+        if (createKeyBtn) createKeyBtn.addEventListener('click', showCreateApiKeyModal);
+
+        document.querySelectorAll('[data-revoke-apikey]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const k = state.apiKeys.find(x => x.id === btn.getAttribute('data-revoke-apikey'));
+            if (!k) return;
+            k.isActive = false;
+            saveState();
+            render();
+            showToast('API-ключ отозван');
+          });
+        });
+
+        const pgMethod = document.getElementById('pg-method');
+        if (pgMethod) pgMethod.addEventListener('change', e => { ui.apiPlayground.method = e.target.value; render(); });
+        const pgPath = document.getElementById('pg-path');
+        if (pgPath) pgPath.addEventListener('input', e => { ui.apiPlayground.path = e.target.value; });
+        const pgToken = document.getElementById('pg-token');
+        if (pgToken) pgToken.addEventListener('input', e => { ui.apiPlayground.token = e.target.value; });
+        const pgBody = document.getElementById('pg-body');
+        if (pgBody) pgBody.addEventListener('input', e => { ui.apiPlayground.body = e.target.value; });
+
+        const pgRun = document.getElementById('pg-run-btn');
+        if (pgRun) {
+          pgRun.addEventListener('click', () => {
+            ui.apiPlayground.response = executeApiRequest(
+              ui.apiPlayground.method,
+              ui.apiPlayground.path,
+              ui.apiPlayground.token,
+              ui.apiPlayground.body
+            );
+            render();
+          });
+        }
+
+        const copyCurl = document.getElementById('copy-curl-btn');
+        if (copyCurl) {
+          copyCurl.addEventListener('click', () => {
+            copyText(`curl -X ${ui.apiPlayground.method} "https://taskflow.app${ui.apiPlayground.path}" -H "Authorization: Bearer ${ui.apiPlayground.token}"`);
+          });
+        }
+
+        document.querySelectorAll('[data-pg-preset]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const [m, p] = btn.getAttribute('data-pg-preset').split('|');
+            ui.apiPlayground.method = m;
+            ui.apiPlayground.path = p;
+            ui.apiPlayground.response = null;
+            render();
+          });
+        });
+      }
+
+      // Close dropdowns on Escape
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          if (ui.selectedTaskId || document.getElementById('modal-root').innerHTML) {
+            closeModals();
+          } else if (ui.filterPopoverOpen || ui.notifOpen || ui.profileMenuOpen || ui.openColumnMenuId || ui.openRoleDropdownUserId) {
+            ui.filterPopoverOpen = false;
+            ui.notifOpen = false;
+            ui.profileMenuOpen = false;
+            ui.openColumnMenuId = null;
+            ui.openRoleDropdownUserId = null;
+            render();
+          }
+        }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>
