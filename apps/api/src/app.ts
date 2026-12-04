@@ -21,8 +21,9 @@ export function createApp(options: AppOptions) {
   const origins = new Set(options.origins)
   const authentication = auth(() => {
     const secret = options.secret()
-    if (new TextEncoder().encode(secret).length < 32) throw new Error('JWT_SECRET: expected at least 32 bytes')
-    return new TextEncoder().encode(secret)
+    const signingKey = new TextEncoder().encode(secret)
+    if (signingKey.length < 32) throw new ApiError(503, 'AUTH_NOT_CONFIGURED', 'Вход ещё не настроен на сервере')
+    return signingKey
   })
 
   api.onError((error, c) => {
@@ -60,9 +61,12 @@ export function createApp(options: AppOptions) {
       await db.execute(sql.raw('select 1'))
       return c.json({ status: 'ok', database: 'ok' })
     } catch (error) {
-      console.error('TaskFlow database unavailable', error instanceof Error ? error.name : 'unknown')
+      if (!(error instanceof ApiError)) {
+        console.error('TaskFlow database unavailable', error instanceof Error ? error.name : 'unknown')
+      }
       return c.json({ status: 'unavailable', database: 'unavailable', error: {
-        code: 'DATABASE_UNAVAILABLE', message: 'База данных недоступна',
+        code: error instanceof ApiError ? error.code : 'DATABASE_UNAVAILABLE',
+        message: error instanceof ApiError ? error.message : 'База данных недоступна',
       } }, 503)
     }
   })
@@ -70,7 +74,8 @@ export function createApp(options: AppOptions) {
   api.use('*', async (c, next) => {
     try {
       c.set('db', await options.database())
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError) throw error
       throw new ApiError(503, 'DATABASE_UNAVAILABLE', 'База данных недоступна')
     }
     await next()
