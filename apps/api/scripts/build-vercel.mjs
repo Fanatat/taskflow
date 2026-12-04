@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
-const output = new URL('../../../.vercel/output/', import.meta.url)
+const output = new URL('../.vercel/output/', import.meta.url)
 const fn = new URL('functions/index.func/', output)
 await mkdir(fn, { recursive: true })
 

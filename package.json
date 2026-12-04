@@ -14,12 +14,11 @@
     "build": "npm run typecheck -w @taskflow/api && npm run build -w @taskflow/web",
     "test": "npm run test -w @taskflow/api",
     "test:e2e": "playwright test",
-    "build:vercel": "node apps/api/scripts/build-vercel.mjs"
+    "build:vercel": "npm run build:vercel -w @taskflow/api"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",
     "concurrently": "^9.2.1",
-    "esbuild": "^0.28.2",
     "typescript": "~5.9.3"
   }
 }
