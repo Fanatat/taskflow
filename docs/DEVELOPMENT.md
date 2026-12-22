@@ -126,4 +126,4 @@ curl -fsS "$API/api/tasks" \
 
 Ошибки API возвращают объект {"error":{"code":"VALIDATION_ERROR","message":"Укажите заголовок","details":{"title":["Укажите заголовок"]}}}. Для отсутствующего или истёкшего токена используется 401, для недостаточных прав 403, для конфликтующего email 409.
 
-Визуальные материалы и исходное задание находятся в [assets/concept-art](../assets/concept-art), [prototype](../prototype) и [ТЗ](../TASKFLOW_TZ_CLAUDE_CODEX.md).
+Макеты экранов лежат в [assets/concept-art](../assets/concept-art).
